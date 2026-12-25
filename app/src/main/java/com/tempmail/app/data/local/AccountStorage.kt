@@ -17,6 +17,8 @@ interface AccountStorage {
     fun setSessionDurationMinutes(minutes: Int) {}
     fun isPremiumPreview(): Boolean = false
     fun setPremiumPreview(enabled: Boolean) {}
+    fun isHapticsEnabled(): Boolean = true
+    fun setHapticsEnabled(enabled: Boolean) {}
 }
 
 class SharedPrefsAccountStorage(context: Context) : AccountStorage {
@@ -100,6 +102,12 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         prefs.edit().putBoolean(KEY_PREMIUM_PREVIEW, enabled).apply()
     }
 
+    override fun isHapticsEnabled(): Boolean = prefs.getBoolean(KEY_HAPTICS_ENABLED, true)
+
+    override fun setHapticsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HAPTICS_ENABLED, enabled).apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "tempmail_prefs"
         const val KEY_ID = "account_id"
@@ -112,5 +120,6 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         const val KEY_SESSION_EXPIRY = "session_expiry_millis"
         const val KEY_SESSION_DURATION = "session_duration_minutes"
         const val KEY_PREMIUM_PREVIEW = "premium_preview"
+        const val KEY_HAPTICS_ENABLED = "haptics_enabled"
     }
 }

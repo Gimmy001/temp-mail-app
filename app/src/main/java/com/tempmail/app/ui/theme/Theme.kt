@@ -3,6 +3,7 @@ package com.tempmail.app.ui.theme
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -54,7 +55,7 @@ private val LightGlassTokens = GhostGlassTokens(
     accentLavender = Color(0xFF9368E6),
     otpContainer = Color(0xFFFFE0F0),
     otpContent = Color(0xFF831843),
-    splashOverlay = Color(0xEBFFEAF4),
+    splashOverlay = Color(0xFF241029),
     proGradientStart = Color(0xFFEC4899),
     proGradientEnd = Color(0xFF9368E6),
 )
@@ -67,17 +68,17 @@ private val DarkGlassTokens = GhostGlassTokens(
     orbPink = Color(0x66B8286B),
     orbLavender = Color(0x5A5B36A8),
     orbGlow = Color(0x44FF5DA8),
-    glassSurface = Color(0x8028152C),
-    glassSurfaceStrong = Color(0xB3311A37),
-    glassBorder = Color(0x55FF9DCE),
-    glassHighlight = Color(0x78FFD4EB),
-    glassPill = Color(0x993E1938),
-    navIndicator = Color(0xB84E2447),
+    glassSurface = Color(0x9E2B1530),
+    glassSurfaceStrong = Color(0xCC351B3B),
+    glassBorder = Color(0x66FF9DCE),
+    glassHighlight = Color(0x88FFD4EB),
+    glassPill = Color(0xAA431B3C),
+    navIndicator = Color(0xC854274C),
     accentPink = Color(0xFFFF79B9),
     accentLavender = Color(0xFFC4A7FF),
     otpContainer = Color(0xFF5A1638),
     otpContent = Color(0xFFFFD8EA),
-    splashOverlay = Color(0xEB1A0C1D),
+    splashOverlay = Color(0xFF241029),
     proGradientStart = Color(0xFFDB2777),
     proGradientEnd = Color(0xFF7C3AED),
 )
@@ -176,7 +177,10 @@ fun TempMailTheme(
         proGradientEnd = animateColorAsState(targetGlass.proGradientEnd, spec, label = "proGradientEnd").value,
     )
 
-    CompositionLocalProvider(LocalGhostGlass provides animatedGlass) {
+    CompositionLocalProvider(
+        LocalGhostGlass provides animatedGlass,
+        LocalContentColor provides animatedScheme.onSurface,
+    ) {
         MaterialTheme(
             colorScheme = animatedScheme,
             typography = TempMailTypography,

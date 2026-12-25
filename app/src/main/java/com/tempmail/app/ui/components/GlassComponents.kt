@@ -42,6 +42,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
@@ -51,10 +54,13 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,12 +73,20 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.tempmail.app.util.QrCodeGenerator
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -172,7 +186,11 @@ fun GlassCard(
                 ),
                 shape = shape,
             ),
-        content = content,
+        content = {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                content()
+            }
+        },
     )
 }
 
@@ -273,17 +291,19 @@ fun GlassBottomNavBar(
     val tabs = GhostTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
 
-    GlassCard(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(62.dp),
-        shape = RoundedCornerShape(32.dp),
-        strong = true,
+            .height(60.dp)
+            .clip(RoundedCornerShape(30.dp))
+            .background(
+                if (glass.isDark) Color(0x661C0D22) else Color(0x70FFFFFF),
+            ),
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(5.dp),
+                .padding(horizontal = 6.dp, vertical = 5.dp),
         ) {
             val slotWidth = maxWidth / tabs.size
             val indicatorOffset by animateDpAsState(
@@ -292,25 +312,20 @@ fun GlassBottomNavBar(
                 label = "nav_indicator",
             )
 
-            // Sliding frosted glass pill indicator
+            // Smooth sliding translucent glass indicator pill
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
                     .width(slotWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
                                 glass.navIndicator,
-                                glass.accentPink.copy(alpha = if (glass.isDark) 0.25f else 0.16f),
+                                glass.accentPink.copy(alpha = if (glass.isDark) 0.28f else 0.18f),
                             ),
                         ),
-                    )
-                    .border(
-                        width = 0.9.dp,
-                        color = glass.glassHighlight.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(26.dp),
                     ),
             )
 
@@ -323,16 +338,16 @@ fun GlassBottomNavBar(
                         label = "tab_tint_${tab.name}",
                     )
                     val icon = when (tab) {
-                        GhostTab.HOME -> Icons.Rounded.Home
-                        GhostTab.INBOX -> Icons.Rounded.Inbox
-                        GhostTab.SETTINGS -> Icons.Rounded.Settings
+                        GhostTab.HOME -> if (isSelected) Icons.Rounded.Home else Icons.Outlined.Home
+                        GhostTab.INBOX -> if (isSelected) Icons.Rounded.Inbox else Icons.Outlined.Inbox
+                        GhostTab.SETTINGS -> if (isSelected) Icons.Rounded.Settings else Icons.Outlined.Settings
                     }
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(26.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -537,124 +552,303 @@ fun GhostSplashOverlay(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalGhostGlass.current
-    val title = "GHOST MAIL"
-    var revealedCount by remember { mutableStateOf(0) }
-    var morphToHeader by remember { mutableStateOf(false) }
-
-    val overlayAlpha by animateFloatAsState(
-        targetValue = if (morphToHeader) 0f else 1f,
-        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
-        label = "splash_alpha",
-    )
-    val contentTranslateX by animateDpAsState(
-        targetValue = if (morphToHeader) (-110).dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 240f),
-        label = "morph_x",
-    )
-    val contentTranslateY by animateDpAsState(
-        targetValue = if (morphToHeader) (-310).dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 240f),
-        label = "morph_y",
-    )
-    val contentScale by animateFloatAsState(
-        targetValue = if (morphToHeader) 0.42f else 1f,
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = 240f),
-        label = "morph_scale",
-    )
+    val envelopePopY = remember { Animatable(240f) }
+    val envelopeTilt = remember { Animatable(-14f) }
+    val flapOpenProgress = remember { Animatable(0f) }
+    val ghostPeekY = remember { Animatable(48f) }
+    val ghostAlpha = remember { Animatable(0f) }
+    val titleAlpha = remember { Animatable(0f) }
+    val titleScale = remember { Animatable(0.86f) }
+    val overlayAlpha = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
-        for (i in 1..title.length) {
-            revealedCount = i
-            delay(75L)
-        }
-        delay(620L)
-        morphToHeader = true
-        delay(520L)
+        // 1. Tilted pink envelope pops up from the bottom
+        envelopePopY.animateTo(
+            targetValue = 0f,
+            animationSpec = spring(dampingRatio = 0.68f, stiffness = 260f),
+        )
+        envelopeTilt.animateTo(
+            targetValue = -4f,
+            animationSpec = spring(dampingRatio = 0.6f, stiffness = 220f),
+        )
+        // 2. Flap opens & Ghost peeks out happily
+        flapOpenProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        )
+        ghostAlpha.snapTo(1f)
+        ghostPeekY.animateTo(
+            targetValue = -18f,
+            animationSpec = spring(dampingRatio = 0.52f, stiffness = 300f),
+        )
+        // 3. "GHOST MAIL" fades/scales in beneath it
+        titleAlpha.animateTo(1f, tween(durationMillis = 240))
+        titleScale.animateTo(1f, spring(dampingRatio = 0.65f, stiffness = 320f))
+        // 4. Smoothly reveal Home screen (~1.3s total)
+        delay(260L)
+        overlayAlpha.animateTo(0f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
         onFinished()
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .alpha(overlayAlpha)
+            .alpha(overlayAlpha.value)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        glass.splashOverlay,
-                        glass.orbPink.copy(alpha = 0.65f),
-                        glass.bgMid.copy(alpha = 0.94f),
+                        Color(0xFF241029),
+                        Color(0xFF331338),
+                        Color(0xFF1D0B22),
                     ),
                 ),
             ),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier
-                .offset(x = contentTranslateX, y = contentTranslateY)
-                .scale(contentScale),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            GhostMascot(
-                size = 112.dp,
-                mood = if (revealedCount >= title.length) GhostMood.HAPPY else GhostMood.IDLE,
-                moodTrigger = if (revealedCount >= title.length) 1 else 0,
-                wanderPlayfully = !morphToHeader,
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .size(width = 210.dp, height = 190.dp)
+                    .graphicsLayer {
+                        translationY = envelopePopY.value
+                        rotationZ = envelopeTilt.value
+                    },
+                contentAlignment = Alignment.BottomCenter,
             ) {
-                title.forEachIndexed { index, ch ->
-                    val isVisible = index < revealedCount
-                    val charScale by animateFloatAsState(
-                        targetValue = if (isVisible) 1f else 0.4f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium,
+                // Soft pink radial glow behind envelope
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x55FF79B9), Color.Transparent),
+                            center = Offset(size.width * 0.5f, size.height * 0.52f),
+                            radius = size.width * 0.58f,
                         ),
-                        label = "char_scale_$index",
+                        radius = size.width * 0.58f,
+                        center = Offset(size.width * 0.5f, size.height * 0.52f),
                     )
-                    val charAlpha by animateFloatAsState(
-                        targetValue = if (isVisible) 1f else 0f,
-                        animationSpec = tween(160),
-                        label = "char_alpha_$index",
+                }
+
+                // Back flap + envelope interior
+                Canvas(
+                    modifier = Modifier
+                        .size(width = 168.dp, height = 132.dp)
+                        .align(Alignment.BottomCenter)
+                        .offset(y = (-8).dp),
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val openShift = flapOpenProgress.value * h * 0.42f
+                    val backFlap = Path().apply {
+                        moveTo(0f, h * 0.34f)
+                        lineTo(w * 0.5f, h * 0.34f - openShift)
+                        lineTo(w, h * 0.34f)
+                        lineTo(w, h * 0.90f)
+                        lineTo(0f, h * 0.90f)
+                        close()
+                    }
+                    drawPath(
+                        path = backFlap,
+                        color = Color(0x88C4A7FF),
                     )
-                    Text(
-                        text = if (ch == ' ') "  " else ch.toString(),
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.sp,
-                        color = if (index < 5) glass.accentPink else glass.accentLavender,
-                        modifier = Modifier
-                            .scale(charScale)
-                            .alpha(charAlpha),
+                }
+
+                // Cute Ghost mascot peeking happily out from inside the envelope
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .alpha(ghostAlpha.value)
+                        .graphicsLayer { translationY = ghostPeekY.value },
+                ) {
+                    GhostMascot(
+                        size = 96.dp,
+                        mood = GhostMood.HAPPY,
+                        moodTrigger = if (flapOpenProgress.value > 0.6f) 1 else 0,
                     )
+                }
+
+                // Front translucent rose-pink envelope body
+                Canvas(
+                    modifier = Modifier
+                        .size(width = 168.dp, height = 98.dp)
+                        .align(Alignment.BottomCenter),
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val frontBody = Path().apply {
+                        moveTo(0f, h * 0.14f)
+                        lineTo(w * 0.5f, h * 0.54f)
+                        lineTo(w, h * 0.14f)
+                        lineTo(w, h * 0.88f)
+                        cubicTo(w, h * 0.96f, w * 0.94f, h, w * 0.86f, h)
+                        lineTo(w * 0.14f, h)
+                        cubicTo(w * 0.06f, h, 0f, h * 0.96f, 0f, h * 0.88f)
+                        close()
+                    }
+                    drawPath(
+                        path = frontBody,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xF0F472B6), Color(0xE0C02677)),
+                        ),
+                    )
+                    drawPath(
+                        path = frontBody,
+                        color = Color(0xCCFFD9EC),
+                        style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                    // Closed top flap preview before opening
+                    if (flapOpenProgress.value < 0.98f) {
+                        val closedFlap = Path().apply {
+                            moveTo(0f, h * 0.14f)
+                            lineTo(w * 0.5f, h * (0.56f - flapOpenProgress.value * 0.72f))
+                            lineTo(w, h * 0.14f)
+                            close()
+                        }
+                        drawPath(
+                            path = closedFlap,
+                            color = Color(0xD8FF9DCE).copy(alpha = 1f - flapOpenProgress.value * 0.85f),
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Row(
+                modifier = Modifier
+                    .alpha(titleAlpha.value)
+                    .scale(titleScale.value),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.alpha(if (revealedCount >= title.length) 0.85f else 0f),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = glass.accentPink,
-                    modifier = Modifier.size(14.dp),
+                Text(
+                    text = "GHOST ",
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.sp,
+                    color = Color(0xFFFF79B9),
                 )
                 Text(
-                    text = "Private · Instant · Disposable",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 0.6.sp,
+                    text = "MAIL",
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.sp,
+                    color = Color(0xFFC4A7FF),
                 )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = "Zero-Trace Glass Inbox",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFEBCDE0),
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.alpha(titleAlpha.value * 0.9f),
+            )
+        }
+    }
+}
+
+@Composable
+fun EmailQrDialog(
+    address: String,
+    onDismiss: () -> Unit,
+) {
+    val glass = LocalGhostGlass.current
+    val matrix = remember(address) { QrCodeGenerator.encode(address) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xC20E0512))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                shape = RoundedCornerShape(28.dp),
+                color = if (glass.isDark) Color(0xF52A1430) else Color(0xFAFFF6FB),
+                border = BorderStroke(
+                    width = 1.2.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(glass.glassHighlight, glass.accentPink.copy(alpha = 0.6f), glass.accentLavender.copy(alpha = 0.5f)),
+                    ),
+                ),
+                shadowElevation = 18.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GhostMascot(size = 28.dp, mood = GhostMood.HAPPY)
+                        Text(
+                            text = "Share Email QR",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(216.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White)
+                            .padding(14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val count = matrix.size
+                            val cell = size.width / count.toFloat()
+                            val dotColor = Color(0xFF241029)
+                            for (y in 0 until count) {
+                                for (x in 0 until count) {
+                                    if (matrix[y][x]) {
+                                        drawRect(
+                                            color = dotColor,
+                                            topLeft = Offset(x * cell, y * cell),
+                                            size = Size(cell + 0.5f, cell + 0.5f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = address,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    TextButton(onClick = onDismiss) {
+                        Text("Close", color = glass.accentPink, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }

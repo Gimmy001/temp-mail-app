@@ -59,6 +59,16 @@ class TempMailRepository(
         storage.setSessionDurationMinutes(duration)
     }
 
+    fun isHapticsEnabled(): Boolean = storage.isHapticsEnabled()
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        storage.setHapticsEnabled(enabled)
+    }
+
+    fun clearSession() {
+        storage.clearAccount()
+    }
+
     fun startOrExtendSession(durationMinutes: Int = getSessionDurationMinutes()): Long {
         val safeMinutes = if (durationMinutes >= 30) 30 else 10
         storage.setSessionDurationMinutes(safeMinutes)

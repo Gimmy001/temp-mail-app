@@ -597,3 +597,178 @@ fun GhostNamasteMascot(
         }
     }
 }
+
+@Composable
+fun GhostThinkingMascot(
+    modifier: Modifier = Modifier,
+    size: Dp = 46.dp,
+) {
+    val glass = LocalGhostGlass.current
+    val infinite = rememberInfiniteTransition(label = "ghost_thinking")
+
+    val gazePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "thinking_gaze",
+    )
+
+    val bobPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "thinking_bob",
+    )
+
+    // Look thoughtfully left, up, right, down
+    val lookX = sin(gazePhase) * 0.065f
+    val lookY = cos(gazePhase * 2f) * 0.042f
+    val tilt = sin(gazePhase) * 7f
+    val bobY = sin(bobPhase) * 0.04f
+
+    val bodyTintTop = if (glass.isDark) Color(0xF2FFF2F9) else Color(0xFAFFFFFF)
+    val bodyTintBottom = if (glass.isDark) Color(0xD8FFB8DC) else Color(0xEEFFD7EB)
+    val outlineColor = if (glass.isDark) Color(0xAAFF8EC6) else Color(0xAAE57DB2)
+    val eyeColor = if (glass.isDark) Color(0xFF331129) else Color(0xFF421633)
+    val blushColor = if (glass.isDark) Color(0xAAFF69B4) else Color(0x88FF7EB6)
+
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                translationY = bobY * size.toPx()
+                rotationZ = tilt
+            },
+    ) {
+        val w = this.size.width
+        val h = this.size.height
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(glass.orbLavender, Color.Transparent),
+                center = Offset(w * 0.5f, h * 0.48f),
+                radius = w * 0.55f,
+            ),
+            radius = w * 0.55f,
+            center = Offset(w * 0.5f, h * 0.48f),
+        )
+
+        val left = w * 0.16f
+        val right = w * 0.80f
+        val top = h * 0.14f
+        val bodyBottom = h * 0.84f
+        val waveAmp = h * 0.05f
+        val midY = h * 0.48f
+
+        val bodyPath = Path().apply {
+            moveTo(left, midY)
+            cubicTo(left, top - h * 0.02f, right, top - h * 0.02f, right, midY)
+            lineTo(right, bodyBottom)
+            val segments = 3
+            val segWidth = (right - left) / segments
+            for (i in 0 until segments) {
+                val startX = right - i * segWidth
+                val endX = startX - segWidth
+                val ctrlX = (startX + endX) / 2f
+                val direction = if (i % 2 == 0) 1f else -1f
+                val shift = sin(bobPhase + i * 1.3f) * waveAmp * 0.4f
+                quadraticTo(ctrlX, bodyBottom + direction * waveAmp + shift, endX, bodyBottom)
+            }
+            close()
+        }
+
+        drawPath(
+            path = bodyPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(bodyTintTop, bodyTintBottom),
+                startY = top,
+                endY = h * 0.90f,
+            ),
+        )
+        drawPath(
+            path = bodyPath,
+            color = outlineColor,
+            style = Stroke(width = w * 0.032f, cap = StrokeCap.Round),
+        )
+
+        // Blush cheeks
+        drawCircle(color = blushColor, radius = w * 0.058f, center = Offset(w * 0.28f, h * 0.52f))
+        drawCircle(color = blushColor, radius = w * 0.058f, center = Offset(w * 0.68f, h * 0.52f))
+
+        // Thoughtful moving eyes
+        val lx = w * (0.37f + lookX)
+        val rx = w * (0.59f + lookX)
+        val ey = h * (0.43f + lookY)
+
+        drawOval(
+            color = eyeColor,
+            topLeft = Offset(lx - w * 0.044f, ey - h * 0.06f),
+            size = Size(w * 0.088f, h * 0.12f),
+        )
+        drawOval(
+            color = eyeColor,
+            topLeft = Offset(rx - w * 0.044f, ey - h * 0.06f),
+            size = Size(w * 0.088f, h * 0.12f),
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.92f),
+            radius = w * 0.018f,
+            center = Offset(lx - w * 0.01f, ey - h * 0.022f),
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.92f),
+            radius = w * 0.018f,
+            center = Offset(rx - w * 0.01f, ey - h * 0.022f),
+        )
+
+        // Slight slanted "thinking" eyebrow line
+        drawLine(
+            color = eyeColor.copy(alpha = 0.72f),
+            start = Offset(rx - w * 0.05f, ey - h * 0.105f),
+            end = Offset(rx + w * 0.055f, ey - h * 0.125f),
+            strokeWidth = w * 0.028f,
+            cap = StrokeCap.Round,
+        )
+
+        // Small thoughtful wavy/offset mouth + thinking hand dot
+        drawLine(
+            color = eyeColor,
+            start = Offset(w * 0.43f, h * 0.585f),
+            end = Offset(w * 0.53f, h * 0.575f),
+            strokeWidth = w * 0.03f,
+            cap = StrokeCap.Round,
+        )
+
+        // Little chin-resting hand puff
+        drawCircle(
+            color = if (glass.isDark) Color(0xFFFFD8EC) else Color(0xFFFFE4F2),
+            radius = w * 0.062f,
+            center = Offset(w * 0.39f, h * 0.65f),
+        )
+        drawCircle(
+            color = outlineColor,
+            radius = w * 0.062f,
+            center = Offset(w * 0.39f, h * 0.65f),
+            style = Stroke(width = w * 0.022f),
+        )
+
+        // Floating thought bubble dots at top-right
+        val dotPulse = (sin(bobPhase * 1.4f) + 1f) * 0.5f
+        drawCircle(
+            color = glass.accentLavender.copy(alpha = 0.55f + 0.3f * dotPulse),
+            radius = w * 0.036f,
+            center = Offset(w * 0.80f, h * 0.28f),
+        )
+        drawCircle(
+            color = glass.accentPink.copy(alpha = 0.65f + 0.3f * (1f - dotPulse)),
+            radius = w * 0.052f,
+            center = Offset(w * 0.89f, h * 0.16f),
+        )
+    }
+}

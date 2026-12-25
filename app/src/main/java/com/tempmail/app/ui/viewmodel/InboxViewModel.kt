@@ -39,6 +39,7 @@ data class InboxUiState(
     val sessionDurationMinutes: Int = 10,
     val remainingSessionSeconds: Long = 600L,
     val isPremiumPreview: Boolean = false,
+    val hapticsEnabled: Boolean = true,
     val newEmailToast: MessageSummary? = null,
     val errorShakeTrigger: Int = 0,
 ) {
@@ -71,6 +72,7 @@ class InboxViewModel(
             sessionDurationMinutes = initialDuration,
             remainingSessionSeconds = initialRemaining,
             isPremiumPreview = repository.isPremiumPreview(),
+            hapticsEnabled = repository.isHapticsEnabled(),
         ),
     )
     val uiState: StateFlow<InboxUiState> = _uiState.asStateFlow()
@@ -91,10 +93,14 @@ class InboxViewModel(
         countdownJob?.cancel()
         countdownJob = viewModelScope.launch {
             while (isActive) {
-                val expiry = _uiState.value.sessionExpiryMillis
+                val state = _uiState.value
+                val expiry = state.sessionExpiryMillis
                 if (expiry > 0L) {
                     val remaining = ((expiry - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
-                    if (remaining != _uiState.value.remainingSessionSeconds) {
+                    if (remaining == 0L && !state.isCreatingAccount && !state.isInitializing) {
+                        // Auto-reset seamlessly when countdown hits 00:00
+                        generateRandomAddress(noticeMessage = "Timer reset · Fresh Ghost address ready")
+                    } else if (remaining != state.remainingSessionSeconds) {
                         _uiState.update { it.copy(remainingSessionSeconds = remaining) }
                     }
                 }
@@ -313,8 +319,70 @@ class InboxViewModel(
         }
     }
 
-    fun generateRandomAddress() {
-        createAddress(customLocalPart = null, selectedDomain = null, closeDialogOnSuccess = true)
+    fun toggleHaptics() {
+        val next = !_uiState.value.hapticsEnabled
+        repository.setHapticsEnabled(next)
+        _uiState.update {
+            it.copy(
+                hapticsEnabled = next,
+                statusNotice = if (next) "Haptic feedback enabled" else "Haptic feedback muted",
+            )
+        }
+    }
+
+    fun burnAndResetSession() {
+        repository.clearSession()
+        generateRandomAddress(noticeMessage = "Session burned · Fresh Ghost address ready")
+    }
+
+    fun generateRandomAddress(noticeMessage: String = "New Ghost Mail address ready") {
+        val currentDomain = _uiState.value.account?.address?.substringAfter("@", "")
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCreatingAccount = true,
+                    errorMessage = null,
+                    dialogErrorMessage = null,
+                    ghostMood = GhostMood.SCANNING,
+                )
+            }
+            try {
+                val account = repository.shuffleRandomAccount(currentDomain = currentDomain)
+                val duration = repository.getSessionDurationMinutes()
+                val expiry = repository.startOrExtendSession(duration)
+                val remaining = ((expiry - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                knownMessageIds = emptySet()
+                hasCompletedInitialFetch = true
+                triggerGhostMood(GhostMood.HAPPY)
+                _uiState.update {
+                    it.copy(
+                        account = account,
+                        messages = emptyList(),
+                        isInitializing = false,
+                        isCreatingAccount = false,
+                        lastUpdatedMillis = System.currentTimeMillis(),
+                        sessionExpiryMillis = expiry,
+                        sessionDurationMinutes = duration,
+                        remainingSessionSeconds = remaining,
+                        showCreateDialog = false,
+                        statusNotice = noticeMessage,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.message ?: "Could not create a new email address."
+                triggerGhostMood(GhostMood.SAD)
+                _uiState.update {
+                    it.copy(
+                        isCreatingAccount = false,
+                        errorShakeTrigger = it.errorShakeTrigger + 1,
+                        errorMessage = if (it.showCreateDialog) it.errorMessage else message,
+                        dialogErrorMessage = if (it.showCreateDialog) message else null,
+                    )
+                }
+            }
+        }
     }
 
     fun createCustomAddress(localPart: String, domain: String?) {
