@@ -41,264 +41,6 @@ interface FallbackMailClient {
     suspend fun deleteMessage(account: TempAccount, messageId: String)
 }
 
-class GuerrillaMailClient(
-    private val okHttpClient: OkHttpClient,
-    private val json: Json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-        isLenient = true
-    },
-) : FallbackMailClient {
-
-    override val provider: MailProvider = MailProvider.GUERRILLA_MAIL
-    private val cachedListBodies = ConcurrentHashMap<String, String>()
-
-    override fun supportedDomains(): List<MailDomain> = KNOWN_DOMAINS.map { domain ->
-        MailDomain(
-            id = "guerrilla:$domain",
-            domain = domain,
-            isActive = true,
-            isPrivate = false,
-            provider = provider,
-        )
-    }
-
-    override suspend fun createAccount(
-        customLocalPart: String?,
-        selectedDomain: String?,
-    ): TempAccount = withContext(Dispatchers.IO) {
-        val initUrl = BASE_URL.toHttpUrl().newBuilder()
-            .addQueryParameter("f", "get_email_address")
-            .addQueryParameter("lang", "en")
-            .addQueryParameter("ip", "127.0.0.1")
-            .addQueryParameter("agent", USER_AGENT)
-            .build()
-
-        val initObj = executeGetJson(initUrl)
-        var sidToken = initObj.stringField("sid_token")
-        var emailAddress = initObj.stringField("email_addr")
-        val timestampSeconds = initObj.longField("email_timestamp")
-
-        if (sidToken.isBlank() || emailAddress.isBlank()) {
-            throw IOException("Connection hiccup—retrying automatically...")
-        }
-
-        val desiredLocal = if (!customLocalPart.isNullOrBlank()) {
-            val sanitized = RandomCredentialsGenerator.sanitizeLocalPart(customLocalPart)
-            if (sanitized.length < 3) {
-                throw IllegalArgumentException(
-                    "Username must be at least 3 valid characters (letters, numbers, ., _, -).",
-                )
-            }
-            sanitized
-        } else {
-            null
-        }
-
-        if (desiredLocal != null) {
-            val setUserUrl = BASE_URL.toHttpUrl().newBuilder()
-                .addQueryParameter("f", "set_email_user")
-                .addQueryParameter("email_user", desiredLocal)
-                .addQueryParameter("lang", "en")
-                .addQueryParameter("sid_token", sidToken)
-                .build()
-            val setObj = executeGetJson(setUserUrl, sidToken = sidToken)
-            val updatedSid = setObj.stringField("sid_token")
-            val updatedEmail = setObj.stringField("email_addr")
-            if (updatedSid.isNotBlank()) sidToken = updatedSid
-            if (updatedEmail.isNotBlank()) emailAddress = updatedEmail
-        }
-
-        if (!selectedDomain.isNullOrBlank() && emailAddress.contains("@")) {
-            val localPart = emailAddress.substringBefore("@")
-            emailAddress = "$localPart@${selectedDomain.trim()}"
-        }
-
-        TempAccount(
-            id = "guerrilla:$emailAddress",
-            address = emailAddress,
-            password = "",
-            token = sidToken,
-            createdAt = formatEpochSeconds(timestampSeconds),
-            provider = provider,
-        )
-    }
-
-    override suspend fun fetchMessages(account: TempAccount): List<MessageSummary> =
-        withContext(Dispatchers.IO) {
-            val url = BASE_URL.toHttpUrl().newBuilder()
-                .addQueryParameter("f", "get_email_list")
-                .addQueryParameter("offset", "0")
-                .addQueryParameter("sid_token", account.token)
-                .build()
-            val root = executeGetJson(url, sidToken = account.token)
-            val listElement = root["list"] as? JsonArray ?: return@withContext emptyList()
-            listElement.mapNotNull { item ->
-                val obj = item as? JsonObject ?: return@mapNotNull null
-                val id = obj.stringField("mail_id")
-                if (id.isBlank()) return@mapNotNull null
-                val from = parseFromHeader(obj.stringField("mail_from"))
-                val subject = obj.stringField("mail_subject").ifBlank { "(No subject)" }
-                if (from.address.equals("no-reply@guerrillamail.com", ignoreCase = true) ||
-                    subject.contains("Welcome to Guerrilla Mail", ignoreCase = true)
-                ) {
-                    return@mapNotNull null
-                }
-                val listBody = obj.stringField("mail_body")
-                val excerpt = obj.stringField("mail_excerpt")
-                val cacheKey = "${account.token}:$id"
-                val bestListContent = sequenceOf(listBody, excerpt)
-                    .firstOrNull { stripEmptyPre(it).isNotBlank() }
-                if (!bestListContent.isNullOrBlank()) {
-                    cachedListBodies[cacheKey] = bestListContent
-                }
-                val introText = sequenceOf(excerpt, listBody)
-                    .map { EmailContentHelper.htmlToPlainText(stripEmptyPre(it)).trim() }
-                    .firstOrNull { it.isNotBlank() }
-                    .orEmpty()
-                    .take(180)
-                val readFlag = obj.stringField("mail_read")
-                val hasAtt = obj.stringField("att")
-                val size = obj.longField("mail_size")
-                val createdAt = formatEpochSeconds(obj.longField("mail_timestamp"))
-                    .ifBlank { obj.stringField("mail_date") }
-                MessageSummary(
-                    id = id,
-                    from = from,
-                    to = listOf(EmailParticipant(name = "", address = account.address)),
-                    subject = subject,
-                    intro = introText,
-                    seen = readFlag == "1" || readFlag.equals("true", ignoreCase = true),
-                    hasAttachments = hasAtt == "1" || hasAtt.equals("true", ignoreCase = true),
-                    sizeBytes = size,
-                    createdAt = createdAt,
-                )
-            }
-        }
-
-    override suspend fun fetchMessageDetail(
-        account: TempAccount,
-        messageId: String,
-    ): MessageDetail = withContext(Dispatchers.IO) {
-        val url = BASE_URL.toHttpUrl().newBuilder()
-            .addQueryParameter("f", "fetch_email")
-            .addQueryParameter("email_id", messageId)
-            .addQueryParameter("sid_token", account.token)
-            .build()
-        val obj = executeGetJson(url, sidToken = account.token)
-        val id = obj.stringField("mail_id").ifBlank { messageId }
-        val from = parseFromHeader(obj.stringField("mail_from"))
-        val rawRecipient = obj.stringField("mail_recipient").trim()
-        val recipient = if (rawRecipient.contains("@")) rawRecipient else account.address
-        val subject = obj.stringField("mail_subject").ifBlank { "(No subject)" }
-        val cachedBody = cachedListBodies["${account.token}:$messageId"].orEmpty()
-        val rawBody = sequenceOf(
-            obj.stringField("mail_body"),
-            obj.stringField("html"),
-            obj.stringField("mail_text"),
-            obj.stringField("text"),
-            obj.stringField("mail_excerpt"),
-            cachedBody,
-        ).firstOrNull { candidate ->
-            stripEmptyPre(candidate).let { EmailContentHelper.htmlToPlainText(it) }.trim().isNotBlank() ||
-                stripEmptyPre(candidate).isNotBlank()
-        }.orEmpty()
-        val cleanedRaw = stripEmptyPre(rawBody)
-        val looksLikeHtml = cleanedRaw.contains("<") && cleanedRaw.contains(">")
-        val htmlBody = if (looksLikeHtml) cleanedRaw else ""
-        val textBody = if (looksLikeHtml) {
-            EmailContentHelper.htmlToPlainText(cleanedRaw).trim().ifBlank { cleanedRaw }
-        } else {
-            cleanedRaw
-        }
-        val createdAt = formatEpochSeconds(obj.longField("mail_timestamp"))
-            .ifBlank { obj.stringField("mail_date") }
-        MessageDetail(
-            id = id,
-            from = from,
-            to = listOf(EmailParticipant(name = "", address = recipient)),
-            cc = emptyList(),
-            subject = subject,
-            textBody = textBody,
-            htmlBody = htmlBody,
-            seen = true,
-            hasAttachments = false,
-            attachments = emptyList(),
-            sizeBytes = obj.longField("mail_size"),
-            createdAt = createdAt,
-        )
-    }
-
-    private fun stripEmptyPre(value: String): String {
-        return value
-            .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
-            .trim()
-    }
-
-    override suspend fun deleteMessage(account: TempAccount, messageId: String): Unit =
-        withContext(Dispatchers.IO) {
-            val url = BASE_URL.toHttpUrl().newBuilder()
-                .addQueryParameter("f", "del_email")
-                .addQueryParameter("email_ids[]", messageId)
-                .addQueryParameter("sid_token", account.token)
-                .build()
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", USER_AGENT)
-                .header("Cookie", "PHPSESSID=${account.token}")
-                .get()
-                .build()
-            okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("Connection hiccup—retrying automatically...")
-                }
-            }
-        }
-
-    private fun executeGetJson(url: okhttp3.HttpUrl, sidToken: String? = null): JsonObject {
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .get()
-        if (!sidToken.isNullOrBlank()) {
-            requestBuilder.header("Cookie", "PHPSESSID=$sidToken")
-        }
-        okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("Connection hiccup—retrying automatically...")
-            }
-            val bodyString = response.body?.string()
-                ?: throw IOException("Message is no longer available or expired.")
-            val element = try {
-                json.parseToJsonElement(bodyString)
-            } catch (_: Exception) {
-                throw IOException("Message is no longer available or expired.")
-            }
-            return element as? JsonObject
-                ?: throw IOException("Message is no longer available or expired.")
-        }
-    }
-
-    companion object {
-        const val BASE_URL = "https://api.guerrillamail.com/ajax.php"
-        private const val USER_AGENT = "TempMailAndroid/1.0"
-
-        val KNOWN_DOMAINS = listOf(
-            "guerrillamail.de",
-            "sharklasers.com",
-            "grr.la",
-            "guerrillamail.com",
-            "guerrillamailblock.com",
-            "guerrillamail.info",
-            "guerrillamail.biz",
-            "guerrillamail.net",
-            "guerrillamail.org",
-            "pokemail.net",
-            "spam4.me",
-        )
-    }
-}
-
 class MaildropClient(
     private val okHttpClient: OkHttpClient,
     private val json: Json = Json {
@@ -343,7 +85,7 @@ class MaildropClient(
         val pingResponse = executeGraphQl(pingBody)
         val data = pingResponse["data"] as? JsonObject
         if (data == null || data.stringField("ping").isBlank()) {
-            throw IOException("Maildrop API returned an unexpected response.")
+            throw IOException("Connection hiccup—retrying automatically...")
         }
 
         val address = "$localPart@$DOMAIN"
@@ -469,7 +211,6 @@ class MaildropClient(
 
     private fun cleanHtmlToText(raw: String): String {
         if (raw.isBlank()) return ""
-        // Drop empty tags like <pre></pre>, <div></div>, etc.
         val stripped = EmailContentHelper.htmlToPlainText(raw)
         return stripped
             .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
@@ -487,7 +228,6 @@ class MaildropClient(
             normalized
         }
 
-        // Handle multipart MIME emails including nested Gmail/Outlook multipart/mixed -> multipart/alternative
         val boundaryMatch = Regex("""boundary\s*=\s*"?([^"\s;]+)"?""", RegexOption.IGNORE_CASE)
             .find(headers)
         if (boundaryMatch != null) {
@@ -606,6 +346,426 @@ class MaildropClient(
         const val GRAPHQL_URL = "https://api.maildrop.cc/graphql"
         const val DOMAIN = "maildrop.cc"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+class TempMailIoClient(
+    private val okHttpClient: OkHttpClient,
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        isLenient = true
+    },
+) : FallbackMailClient {
+
+    override val provider: MailProvider = MailProvider.TEMP_MAIL_IO
+    private val cachedMessages = ConcurrentHashMap<String, MessageDetail>()
+
+    override fun supportedDomains(): List<MailDomain> = KNOWN_DOMAINS.map { domain ->
+        MailDomain(
+            id = "tempmailio:$domain",
+            domain = domain,
+            isActive = true,
+            isPrivate = false,
+            provider = provider,
+        )
+    }
+
+    override suspend fun createAccount(
+        customLocalPart: String?,
+        selectedDomain: String?,
+    ): TempAccount = withContext(Dispatchers.IO) {
+        val domainName = selectedDomain?.trim()?.takeIf { it.isNotBlank() }
+        val payload = buildJsonObject {
+            if (!customLocalPart.isNullOrBlank()) {
+                val sanitized = RandomCredentialsGenerator.sanitizeLocalPart(customLocalPart)
+                if (sanitized.length < 3) {
+                    throw IllegalArgumentException(
+                        "Username must be at least 3 valid characters (letters, numbers, ., _, -).",
+                    )
+                }
+                put("name", sanitized)
+                put("domain", domainName ?: KNOWN_DOMAINS.random())
+            } else if (domainName != null) {
+                put("name", RandomCredentialsGenerator.generateLocalPart())
+                put("domain", domainName)
+            } else {
+                put("min_name_length", 6)
+                put("max_name_length", 10)
+            }
+        }
+
+        val request = Request.Builder()
+            .url("${BASE_URL}email/new")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .build()
+
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Connection hiccup—retrying automatically...")
+            }
+            val bodyString = response.body?.string()
+                ?: throw IOException("Connection hiccup—retrying automatically...")
+            val obj = try {
+                json.parseToJsonElement(bodyString).jsonObject
+            } catch (_: Exception) {
+                throw IOException("Connection hiccup—retrying automatically...")
+            }
+            val email = obj.stringField("email")
+            val token = obj.stringField("token").ifBlank { email }
+            if (email.isBlank()) {
+                throw IOException("Connection hiccup—retrying automatically...")
+            }
+            TempAccount(
+                id = "tempmailio:$email",
+                address = email,
+                password = "",
+                token = token,
+                createdAt = formatEpochSeconds(System.currentTimeMillis() / 1000L),
+                provider = provider,
+            )
+        }
+    }
+
+    override suspend fun fetchMessages(account: TempAccount): List<MessageSummary> =
+        withContext(Dispatchers.IO) {
+            val url = "${BASE_URL}email/${account.address}/messages"
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
+                .build()
+
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Connection hiccup—retrying automatically...")
+                }
+                val bodyString = response.body?.string() ?: return@withContext emptyList()
+                val element = try {
+                    json.parseToJsonElement(bodyString)
+                } catch (_: Exception) {
+                    return@withContext emptyList()
+                }
+                val array = element as? JsonArray ?: return@withContext emptyList()
+                array.mapNotNull { item ->
+                    val obj = item as? JsonObject ?: return@mapNotNull null
+                    val id = obj.stringField("id")
+                    if (id.isBlank()) return@mapNotNull null
+                    val from = parseFromHeader(obj.stringField("from"))
+                    val subject = obj.stringField("subject").ifBlank { "(No subject)" }
+                    val bodyText = obj.stringField("body_text").trim()
+                    val bodyHtml = obj.stringField("body_html").trim()
+                    val resolvedText = bodyText.ifBlank { EmailContentHelper.htmlToPlainText(bodyHtml) }.trim()
+                    val createdAt = obj.stringField("created_at")
+                    val detail = MessageDetail(
+                        id = id,
+                        from = from,
+                        to = listOf(EmailParticipant(name = "", address = account.address)),
+                        cc = emptyList(),
+                        subject = subject,
+                        textBody = resolvedText.ifBlank { bodyHtml },
+                        htmlBody = bodyHtml,
+                        seen = false,
+                        hasAttachments = (obj["attachments"] as? JsonArray)?.isNotEmpty() == true,
+                        attachments = emptyList(),
+                        sizeBytes = (bodyText.length + bodyHtml.length).toLong(),
+                        createdAt = createdAt,
+                    )
+                    cachedMessages["${account.address}:$id"] = detail
+                    MessageSummary(
+                        id = id,
+                        from = from,
+                        to = listOf(EmailParticipant(name = "", address = account.address)),
+                        subject = subject,
+                        intro = resolvedText.take(180),
+                        seen = false,
+                        hasAttachments = detail.hasAttachments,
+                        sizeBytes = detail.sizeBytes,
+                        createdAt = createdAt,
+                    )
+                }
+            }
+        }
+
+    override suspend fun fetchMessageDetail(
+        account: TempAccount,
+        messageId: String,
+    ): MessageDetail = withContext(Dispatchers.IO) {
+        val url = "${BASE_URL}message/$messageId"
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .build()
+        try {
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val bodyString = response.body?.string()
+                    val obj = bodyString?.let { json.parseToJsonElement(it) as? JsonObject }
+                    if (obj != null) {
+                        val bodyText = obj.stringField("body_text").trim()
+                        val bodyHtml = obj.stringField("body_html").trim()
+                        val resolvedText = bodyText.ifBlank { EmailContentHelper.htmlToPlainText(bodyHtml) }.trim()
+                        return@withContext MessageDetail(
+                            id = obj.stringField("id").ifBlank { messageId },
+                            from = parseFromHeader(obj.stringField("from")),
+                            to = listOf(EmailParticipant(name = "", address = account.address)),
+                            cc = emptyList(),
+                            subject = obj.stringField("subject").ifBlank { "(No subject)" },
+                            textBody = resolvedText.ifBlank { bodyHtml },
+                            htmlBody = bodyHtml,
+                            seen = true,
+                            hasAttachments = (obj["attachments"] as? JsonArray)?.isNotEmpty() == true,
+                            attachments = emptyList(),
+                            sizeBytes = (bodyText.length + bodyHtml.length).toLong(),
+                            createdAt = obj.stringField("created_at"),
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to cached message from messages list
+        }
+        cachedMessages["${account.address}:$messageId"]
+            ?: throw IOException("Message is no longer available or expired.")
+    }
+
+    override suspend fun deleteMessage(account: TempAccount, messageId: String): Unit =
+        withContext(Dispatchers.IO) {
+            cachedMessages.remove("${account.address}:$messageId")
+            val request = Request.Builder()
+                .url("${BASE_URL}message/$messageId")
+                .delete()
+                .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
+                .build()
+            runCatching {
+                okHttpClient.newCall(request).execute().close()
+            }
+        }
+
+    companion object {
+        const val BASE_URL = "https://api.internal.temp-mail.io/api/v3/"
+        private const val USER_AGENT = "Mozilla/5.0"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        val KNOWN_DOMAINS = listOf(
+            "bwmyga.com",
+            "ruutukf.com",
+            "gmeenramy.com",
+            "olipii.com",
+            "ooynib.com",
+            "tanpony.com",
+            "ripelane.com",
+        )
+    }
+}
+
+class TempMailPlusClient(
+    private val okHttpClient: OkHttpClient,
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        isLenient = true
+    },
+) : FallbackMailClient {
+
+    override val provider: MailProvider = MailProvider.TEMPMAIL_PLUS
+
+    override fun supportedDomains(): List<MailDomain> = KNOWN_DOMAINS.map { domain ->
+        MailDomain(
+            id = "tempmailplus:$domain",
+            domain = domain,
+            isActive = true,
+            isPrivate = false,
+            provider = provider,
+        )
+    }
+
+    override suspend fun createAccount(
+        customLocalPart: String?,
+        selectedDomain: String?,
+    ): TempAccount = withContext(Dispatchers.IO) {
+        val localPart = if (!customLocalPart.isNullOrBlank()) {
+            val sanitized = RandomCredentialsGenerator.sanitizeLocalPart(customLocalPart)
+            if (sanitized.length < 3) {
+                throw IllegalArgumentException(
+                    "Username must be at least 3 valid characters (letters, numbers, ., _, -).",
+                )
+            }
+            sanitized
+        } else {
+            RandomCredentialsGenerator.generateLocalPart()
+        }
+        val domainName = selectedDomain?.trim()?.takeIf { it.isNotBlank() } ?: KNOWN_DOMAINS.random()
+        val address = "$localPart@$domainName"
+
+        // Quick reachability check
+        val pingUrl = BASE_URL.toHttpUrl().newBuilder()
+            .addQueryParameter("email", address)
+            .addQueryParameter("limit", "1")
+            .build()
+        val request = Request.Builder()
+            .url(pingUrl)
+            .get()
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Connection hiccup—retrying automatically...")
+            }
+        }
+
+        TempAccount(
+            id = "tempmailplus:$address",
+            address = address,
+            password = "",
+            token = address,
+            createdAt = formatEpochSeconds(System.currentTimeMillis() / 1000L),
+            provider = provider,
+        )
+    }
+
+    override suspend fun fetchMessages(account: TempAccount): List<MessageSummary> =
+        withContext(Dispatchers.IO) {
+            val url = BASE_URL.toHttpUrl().newBuilder()
+                .addQueryParameter("email", account.address)
+                .addQueryParameter("limit", "20")
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Connection hiccup—retrying automatically...")
+                }
+                val bodyString = response.body?.string() ?: return@withContext emptyList()
+                val root = try {
+                    json.parseToJsonElement(bodyString).jsonObject
+                } catch (_: Exception) {
+                    return@withContext emptyList()
+                }
+                val list = root["mail_list"] as? JsonArray ?: return@withContext emptyList()
+                list.mapNotNull { element ->
+                    val obj = element as? JsonObject ?: return@mapNotNull null
+                    val id = obj.stringField("mail_id")
+                    if (id.isBlank()) return@mapNotNull null
+                    val fromName = obj.stringField("from_name")
+                    val fromMail = obj.stringField("from_mail").ifBlank { obj.stringField("from") }
+                    val from = if (fromMail.contains("<")) {
+                        parseFromHeader(fromMail)
+                    } else {
+                        EmailParticipant(name = fromName, address = fromMail)
+                    }
+                    val subject = obj.stringField("subject").ifBlank { "(No subject)" }
+                    val isNew = obj.stringField("is_new")
+                    val attCount = obj.longField("attachments_count")
+                    MessageSummary(
+                        id = id,
+                        from = from,
+                        to = listOf(EmailParticipant(name = "", address = account.address)),
+                        subject = subject,
+                        intro = "",
+                        seen = isNew == "0" || isNew.equals("false", ignoreCase = true),
+                        hasAttachments = attCount > 0,
+                        sizeBytes = 0L,
+                        createdAt = obj.stringField("time"),
+                    )
+                }
+            }
+        }
+
+    override suspend fun fetchMessageDetail(
+        account: TempAccount,
+        messageId: String,
+    ): MessageDetail = withContext(Dispatchers.IO) {
+        val url = "$BASE_URL/$messageId".toHttpUrl().newBuilder()
+            .addQueryParameter("email", account.address)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Message is no longer available or expired.")
+            }
+            val bodyString = response.body?.string()
+                ?: throw IOException("Message is no longer available or expired.")
+            val obj = try {
+                json.parseToJsonElement(bodyString).jsonObject
+            } catch (_: Exception) {
+                throw IOException("Message is no longer available or expired.")
+            }
+            val fromName = obj.stringField("from_name")
+            val fromMail = obj.stringField("from_mail").ifBlank { obj.stringField("from") }
+            val from = if (fromMail.contains("<")) {
+                parseFromHeader(fromMail)
+            } else {
+                EmailParticipant(name = fromName, address = fromMail)
+            }
+            val rawText = obj.stringField("text").trim()
+            val rawHtml = obj.stringField("html").trim()
+            val resolvedText = rawText.ifBlank { EmailContentHelper.htmlToPlainText(rawHtml) }.trim()
+            MessageDetail(
+                id = obj.stringField("mail_id").ifBlank { messageId },
+                from = from,
+                to = listOf(EmailParticipant(name = "", address = account.address)),
+                cc = emptyList(),
+                subject = obj.stringField("subject").ifBlank { "(No subject)" },
+                textBody = resolvedText.ifBlank { rawHtml },
+                htmlBody = rawHtml,
+                seen = true,
+                hasAttachments = (obj["attachments"] as? JsonArray)?.isNotEmpty() == true,
+                attachments = emptyList(),
+                sizeBytes = (rawText.length + rawHtml.length).toLong(),
+                createdAt = obj.stringField("date").ifBlank { obj.stringField("time") },
+            )
+        }
+    }
+
+    override suspend fun deleteMessage(account: TempAccount, messageId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val url = "$BASE_URL/$messageId".toHttpUrl().newBuilder()
+                .addQueryParameter("email", account.address)
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .delete()
+                .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
+                .build()
+            runCatching {
+                okHttpClient.newCall(request).execute().close()
+            }
+        }
+
+    companion object {
+        const val BASE_URL = "https://tempmail.plus/api/mails"
+        private const val USER_AGENT = "Mozilla/5.0"
+
+        val KNOWN_DOMAINS = listOf(
+            "mailto.plus",
+            "fexpost.com",
+            "fexbox.org",
+            "mailbox.in.ua",
+            "rover.info",
+            "chitthi.in",
+            "fextemp.com",
+            "any.pink",
+            "merepost.com",
+        )
     }
 }
 

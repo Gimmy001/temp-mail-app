@@ -1,13 +1,14 @@
 package com.tempmail.app.model
 
 enum class MailProvider(val id: String, val displayName: String) {
-    MAIL_TM("mail_tm", "mail.tm"),
-    GUERRILLA_MAIL("guerrilla_mail", "Guerrilla Mail"),
-    MAILDROP("maildrop", "Maildrop");
+    MAILDROP("maildrop", "Maildrop"),
+    TEMP_MAIL_IO("temp_mail_io", "TempMail"),
+    TEMPMAIL_PLUS("tempmail_plus", "MailPlus"),
+    MAIL_TM("mail_tm", "mail.tm");
 
     companion object {
         fun fromId(id: String?): MailProvider {
-            return entries.firstOrNull { it.id == id } ?: MAIL_TM
+            return entries.firstOrNull { it.id == id } ?: MAILDROP
         }
     }
 }

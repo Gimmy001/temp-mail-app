@@ -1,9 +1,10 @@
 package com.tempmail.app
 
 import android.app.Application
-import com.tempmail.app.data.api.GuerrillaMailClient
 import com.tempmail.app.data.api.MailTmApi
 import com.tempmail.app.data.api.MaildropClient
+import com.tempmail.app.data.api.TempMailIoClient
+import com.tempmail.app.data.api.TempMailPlusClient
 import com.tempmail.app.data.local.AccountStorage
 import com.tempmail.app.data.local.SharedPrefsAccountStorage
 import com.tempmail.app.data.repository.TempMailRepository
@@ -58,15 +59,17 @@ class AppContainer(application: Application) {
         .build()
 
     val api: MailTmApi = retrofit.create(MailTmApi::class.java)
-    private val guerrillaMailClient = GuerrillaMailClient(okHttpClient, json)
     private val maildropClient = MaildropClient(okHttpClient, json)
+    private val tempMailIoClient = TempMailIoClient(okHttpClient, json)
+    private val tempMailPlusClient = TempMailPlusClient(okHttpClient, json)
     val storage: AccountStorage = SharedPrefsAccountStorage(application)
     val repository: TempMailRepository = TempMailRepository(
         api = api,
         storage = storage,
         okHttpClient = okHttpClient,
-        guerrillaMailClient = guerrillaMailClient,
         maildropClient = maildropClient,
+        tempMailIoClient = tempMailIoClient,
+        tempMailPlusClient = tempMailPlusClient,
     )
 }
 

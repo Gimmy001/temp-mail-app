@@ -27,97 +27,119 @@ import java.io.IOException
 class TempMailRepositoryTest {
 
     @Test
-    fun getOrCreateAccountCreatesAndPersistsWhenEmpty() = runTest {
+    fun getOrCreateAccountUsesMaildropPrimaryWhenEmpty() = runTest {
         val api = FakeMailTmApi()
         val storage = FakeAccountStorage()
-        val repo = TempMailRepository(api, storage, OkHttpClient())
+        val maildrop = FakeFallbackMailClient(MailProvider.MAILDROP, "maildrop.cc")
+        val tempMailIo = FakeFallbackMailClient(MailProvider.TEMP_MAIL_IO, "tanpony.com")
+        val tempMailPlus = FakeFallbackMailClient(MailProvider.TEMPMAIL_PLUS, "mailto.plus")
+        val repo = TempMailRepository(
+            api = api,
+            storage = storage,
+            okHttpClient = OkHttpClient(),
+            maildropClient = maildrop,
+            tempMailIoClient = tempMailIo,
+            tempMailPlusClient = tempMailPlus,
+        )
 
         val account = repo.getOrCreateAccount()
 
-        assertTrue(account.address.endsWith("@example-mail.tm"))
-        assertEquals("token-1", account.token)
-        assertEquals(MailProvider.MAIL_TM, account.provider)
+        assertTrue(account.address.endsWith("@maildrop.cc"))
+        assertEquals(MailProvider.MAILDROP, account.provider)
+        assertEquals(1, maildrop.createAccountCalls)
+        assertEquals(0, tempMailIo.createAccountCalls)
         assertEquals(account, storage.getAccount())
     }
 
     @Test
-    fun createNewAccountFallsBackToGuerrillaMailWhenMailTmHasNoDomains() = runTest {
-        val api = FakeMailTmApi().apply { domains = emptyList() }
+    fun createNewAccountFallsBackToTempMailIoWhenMaildropFails() = runTest {
+        val api = FakeMailTmApi()
         val storage = FakeAccountStorage()
-        val guerrilla = FakeFallbackMailClient(MailProvider.GUERRILLA_MAIL, "sharklasers.com")
-        val maildrop = FakeFallbackMailClient(MailProvider.MAILDROP, "maildrop.cc")
-        val repo = TempMailRepository(
-            api = api,
-            storage = storage,
-            okHttpClient = OkHttpClient(),
-            guerrillaMailClient = guerrilla,
-            maildropClient = maildrop,
-        )
-
-        val account = repo.createNewAccount()
-
-        assertEquals(MailProvider.GUERRILLA_MAIL, account.provider)
-        assertTrue(account.address.endsWith("@sharklasers.com"))
-        assertEquals(1, guerrilla.createAccountCalls)
-        assertEquals(0, maildrop.createAccountCalls)
-        assertEquals(account, storage.getAccount())
-    }
-
-    @Test
-    fun createNewAccountFallsBackToMaildropWhenMailTmAndGuerrillaFail() = runTest {
-        val api = FakeMailTmApi().apply { domains = emptyList() }
-        val storage = FakeAccountStorage()
-        val guerrilla = FakeFallbackMailClient(MailProvider.GUERRILLA_MAIL, "sharklasers.com").apply {
+        val maildrop = FakeFallbackMailClient(MailProvider.MAILDROP, "maildrop.cc").apply {
             failCreate = true
         }
-        val maildrop = FakeFallbackMailClient(MailProvider.MAILDROP, "maildrop.cc")
+        val tempMailIo = FakeFallbackMailClient(MailProvider.TEMP_MAIL_IO, "tanpony.com")
+        val tempMailPlus = FakeFallbackMailClient(MailProvider.TEMPMAIL_PLUS, "mailto.plus")
         val repo = TempMailRepository(
             api = api,
             storage = storage,
             okHttpClient = OkHttpClient(),
-            guerrillaMailClient = guerrilla,
             maildropClient = maildrop,
+            tempMailIoClient = tempMailIo,
+            tempMailPlusClient = tempMailPlus,
         )
 
         val account = repo.createNewAccount()
 
-        assertEquals(MailProvider.MAILDROP, account.provider)
-        assertTrue(account.address.endsWith("@maildrop.cc"))
-        assertEquals(1, guerrilla.createAccountCalls)
+        assertEquals(MailProvider.TEMP_MAIL_IO, account.provider)
+        assertTrue(account.address.endsWith("@tanpony.com"))
         assertEquals(1, maildrop.createAccountCalls)
+        assertEquals(1, tempMailIo.createAccountCalls)
+        assertEquals(0, tempMailPlus.createAccountCalls)
     }
 
     @Test
-    fun fetchMessagesRoutesToFallbackProvider() = runTest {
+    fun createNewAccountFallsBackToTempMailPlusWhenMaildropAndTempMailIoFail() = runTest {
+        val api = FakeMailTmApi()
+        val storage = FakeAccountStorage()
+        val maildrop = FakeFallbackMailClient(MailProvider.MAILDROP, "maildrop.cc").apply {
+            failCreate = true
+        }
+        val tempMailIo = FakeFallbackMailClient(MailProvider.TEMP_MAIL_IO, "tanpony.com").apply {
+            failCreate = true
+        }
+        val tempMailPlus = FakeFallbackMailClient(MailProvider.TEMPMAIL_PLUS, "mailto.plus")
+        val repo = TempMailRepository(
+            api = api,
+            storage = storage,
+            okHttpClient = OkHttpClient(),
+            maildropClient = maildrop,
+            tempMailIoClient = tempMailIo,
+            tempMailPlusClient = tempMailPlus,
+        )
+
+        val account = repo.createNewAccount()
+
+        assertEquals(MailProvider.TEMPMAIL_PLUS, account.provider)
+        assertTrue(account.address.endsWith("@mailto.plus"))
+        assertEquals(1, maildrop.createAccountCalls)
+        assertEquals(1, tempMailIo.createAccountCalls)
+        assertEquals(1, tempMailPlus.createAccountCalls)
+    }
+
+    @Test
+    fun fetchMessagesRoutesToActiveProvider() = runTest {
         val api = FakeMailTmApi()
         val storage = FakeAccountStorage(
             account = TempAccount(
-                id = "guerrilla:user@sharklasers.com",
-                address = "user@sharklasers.com",
+                id = "tempmailio:user@tanpony.com",
+                address = "user@tanpony.com",
                 password = "",
-                token = "sid-123",
-                provider = MailProvider.GUERRILLA_MAIL,
+                token = "tok-123",
+                provider = MailProvider.TEMP_MAIL_IO,
             ),
         )
-        val guerrilla = FakeFallbackMailClient(MailProvider.GUERRILLA_MAIL, "sharklasers.com")
         val maildrop = FakeFallbackMailClient(MailProvider.MAILDROP, "maildrop.cc")
+        val tempMailIo = FakeFallbackMailClient(MailProvider.TEMP_MAIL_IO, "tanpony.com")
+        val tempMailPlus = FakeFallbackMailClient(MailProvider.TEMPMAIL_PLUS, "mailto.plus")
         val repo = TempMailRepository(
             api = api,
             storage = storage,
             okHttpClient = OkHttpClient(),
-            guerrillaMailClient = guerrilla,
             maildropClient = maildrop,
+            tempMailIoClient = tempMailIo,
+            tempMailPlusClient = tempMailPlus,
         )
 
         val messages = repo.fetchMessages()
 
         assertEquals(1, messages.size)
         assertEquals("fallback-msg-1", messages.single().id)
-        assertEquals(1, guerrilla.fetchMessagesCalls)
+        assertEquals(1, tempMailIo.fetchMessagesCalls)
     }
 
     @Test
-    fun fetchMessagesRefreshesTokenOnceOn401() = runTest {
+    fun fetchMessagesRefreshesTokenOnceOn401ForMailTm() = runTest {
         val api = FakeMailTmApi()
         var attempts = 0
         api.messagesResponse = {
@@ -154,6 +176,7 @@ class TempMailRepositoryTest {
                 address = "saved@example-mail.tm",
                 password = "secret-password",
                 token = "expired-token",
+                provider = MailProvider.MAIL_TM,
             ),
         )
         val repo = TempMailRepository(api, storage, OkHttpClient())
@@ -180,7 +203,7 @@ class TempMailRepositoryTest {
             )
         }
         val storage = FakeAccountStorage(
-            account = TempAccount("acc-1", "a@b.tm", "pw", "tok"),
+            account = TempAccount("acc-1", "a@b.tm", "pw", "tok", provider = MailProvider.MAIL_TM),
         )
         val repo = TempMailRepository(api, storage, OkHttpClient())
 
