@@ -30,6 +30,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 
 interface FallbackMailClient {
     val provider: MailProvider
@@ -50,6 +51,7 @@ class GuerrillaMailClient(
 ) : FallbackMailClient {
 
     override val provider: MailProvider = MailProvider.GUERRILLA_MAIL
+    private val cachedListBodies = ConcurrentHashMap<String, String>()
 
     override fun supportedDomains(): List<MailDomain> = KNOWN_DOMAINS.map { domain ->
         MailDomain(
@@ -78,7 +80,7 @@ class GuerrillaMailClient(
         val timestampSeconds = initObj.longField("email_timestamp")
 
         if (sidToken.isBlank() || emailAddress.isBlank()) {
-            throw IOException("Guerrilla Mail did not return a valid email address.")
+            throw IOException("Connection hiccup—retrying automatically...")
         }
 
         val desiredLocal = if (!customLocalPart.isNullOrBlank()) {
@@ -100,7 +102,7 @@ class GuerrillaMailClient(
                 .addQueryParameter("lang", "en")
                 .addQueryParameter("sid_token", sidToken)
                 .build()
-            val setObj = executeGetJson(setUserUrl)
+            val setObj = executeGetJson(setUserUrl, sidToken = sidToken)
             val updatedSid = setObj.stringField("sid_token")
             val updatedEmail = setObj.stringField("email_addr")
             if (updatedSid.isNotBlank()) sidToken = updatedSid
@@ -129,7 +131,7 @@ class GuerrillaMailClient(
                 .addQueryParameter("offset", "0")
                 .addQueryParameter("sid_token", account.token)
                 .build()
-            val root = executeGetJson(url)
+            val root = executeGetJson(url, sidToken = account.token)
             val listElement = root["list"] as? JsonArray ?: return@withContext emptyList()
             listElement.mapNotNull { item ->
                 val obj = item as? JsonObject ?: return@mapNotNull null
@@ -142,7 +144,19 @@ class GuerrillaMailClient(
                 ) {
                     return@mapNotNull null
                 }
+                val listBody = obj.stringField("mail_body")
                 val excerpt = obj.stringField("mail_excerpt")
+                val cacheKey = "${account.token}:$id"
+                val bestListContent = sequenceOf(listBody, excerpt)
+                    .firstOrNull { stripEmptyPre(it).isNotBlank() }
+                if (!bestListContent.isNullOrBlank()) {
+                    cachedListBodies[cacheKey] = bestListContent
+                }
+                val introText = sequenceOf(excerpt, listBody)
+                    .map { EmailContentHelper.htmlToPlainText(stripEmptyPre(it)).trim() }
+                    .firstOrNull { it.isNotBlank() }
+                    .orEmpty()
+                    .take(180)
                 val readFlag = obj.stringField("mail_read")
                 val hasAtt = obj.stringField("att")
                 val size = obj.longField("mail_size")
@@ -153,7 +167,7 @@ class GuerrillaMailClient(
                     from = from,
                     to = listOf(EmailParticipant(name = "", address = account.address)),
                     subject = subject,
-                    intro = excerpt,
+                    intro = introText,
                     seen = readFlag == "1" || readFlag.equals("true", ignoreCase = true),
                     hasAttachments = hasAtt == "1" || hasAtt.equals("true", ignoreCase = true),
                     sizeBytes = size,
@@ -174,30 +188,28 @@ class GuerrillaMailClient(
         val obj = executeGetJson(url, sidToken = account.token)
         val id = obj.stringField("mail_id").ifBlank { messageId }
         val from = parseFromHeader(obj.stringField("mail_from"))
-        val recipient = obj.stringField("mail_recipient").ifBlank { account.address }
+        val rawRecipient = obj.stringField("mail_recipient").trim()
+        val recipient = if (rawRecipient.contains("@")) rawRecipient else account.address
         val subject = obj.stringField("mail_subject").ifBlank { "(No subject)" }
+        val cachedBody = cachedListBodies["${account.token}:$messageId"].orEmpty()
         val rawBody = sequenceOf(
             obj.stringField("mail_body"),
             obj.stringField("html"),
             obj.stringField("mail_text"),
             obj.stringField("text"),
             obj.stringField("mail_excerpt"),
+            cachedBody,
         ).firstOrNull { candidate ->
-            val cleaned = candidate
-                .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
-                .let { EmailContentHelper.htmlToPlainText(it) }
-                .trim()
-            cleaned.isNotBlank()
+            stripEmptyPre(candidate).let { EmailContentHelper.htmlToPlainText(it) }.trim().isNotBlank() ||
+                stripEmptyPre(candidate).isNotBlank()
         }.orEmpty()
-        val looksLikeHtml = rawBody.contains("<") && rawBody.contains(">")
-        val htmlBody = if (looksLikeHtml) rawBody else ""
+        val cleanedRaw = stripEmptyPre(rawBody)
+        val looksLikeHtml = cleanedRaw.contains("<") && cleanedRaw.contains(">")
+        val htmlBody = if (looksLikeHtml) cleanedRaw else ""
         val textBody = if (looksLikeHtml) {
-            EmailContentHelper.htmlToPlainText(rawBody)
-                .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
-                .trim()
-                .ifBlank { rawBody.replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "").trim() }
+            EmailContentHelper.htmlToPlainText(cleanedRaw).trim().ifBlank { cleanedRaw }
         } else {
-            rawBody.trim()
+            cleanedRaw
         }
         val createdAt = formatEpochSeconds(obj.longField("mail_timestamp"))
             .ifBlank { obj.stringField("mail_date") }
@@ -215,6 +227,12 @@ class GuerrillaMailClient(
             sizeBytes = obj.longField("mail_size"),
             createdAt = createdAt,
         )
+    }
+
+    private fun stripEmptyPre(value: String): String {
+        return value
+            .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
+            .trim()
     }
 
     override suspend fun deleteMessage(account: TempAccount, messageId: String): Unit =
