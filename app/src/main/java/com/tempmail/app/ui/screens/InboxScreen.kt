@@ -344,18 +344,12 @@ fun InboxScreen(
                 )
             }
 
-            // Floating "Powered by Ghost Mail" pink-glass pill badge + Clean Borderless Bottom Nav Bar
-            Column(
+            // Clean Borderless Bottom Nav Bar
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FloatingBrandBadge(
-                    mood = uiState.ghostMood,
-                    moodTrigger = uiState.ghostMoodTrigger,
-                )
                 GlassBottomNavBar(
                     selectedTab = selectedTab,
                     unreadCount = uiState.unreadCount,
@@ -809,7 +803,17 @@ private fun HomeTabContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            FloatingBrandBadge(
+                mood = uiState.ghostMood,
+                moodTrigger = uiState.ghostMoodTrigger,
+            )
+        }
     }
 }
 

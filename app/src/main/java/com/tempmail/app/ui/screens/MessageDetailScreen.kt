@@ -248,8 +248,23 @@ fun MessageDetailScreen(
 
                     uiState.message != null -> {
                         val message = uiState.message!!
-                        val otpCode = remember(message.subject, message.textBody) {
-                            OtpExtractor.extractOtp(message.subject, message.textBody)
+                        val readableBody = remember(message.textBody, message.htmlBody) {
+                            val fromText = message.textBody
+                                .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
+                                .trim()
+                            val candidate = if (fromText.isNotBlank()) fromText else message.htmlBody
+                            if (candidate.contains("<") && candidate.contains(">")) {
+                                HtmlCompat.fromHtml(candidate, HtmlCompat.FROM_HTML_MODE_LEGACY)
+                                    .toString()
+                                    .replace('\u00A0', ' ')
+                                    .replace(Regex("\n{3,}"), "\n\n")
+                                    .trim()
+                            } else {
+                                candidate.trim()
+                            }
+                        }
+                        val otpCode = remember(message.subject, readableBody) {
+                            OtpExtractor.extractOtp(message.subject, readableBody)
                         }
 
                         Column(
@@ -294,6 +309,7 @@ fun MessageDetailScreen(
                                                     fontSize = 20.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     letterSpacing = 2.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                 )
                                             }
                                         }
@@ -317,7 +333,7 @@ fun MessageDetailScreen(
                                                 modifier = Modifier.size(15.dp),
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Copy OTP", fontWeight = FontWeight.Bold)
+                                            Text("Copy OTP: $otpCode", fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -325,9 +341,7 @@ fun MessageDetailScreen(
 
                             MessageHeaderCard(
                                 message = message,
-                                viewMode = uiState.viewMode,
                                 downloadingAttachmentId = uiState.downloadingAttachmentId,
-                                onSelectViewMode = { viewModel.setViewMode(it) },
                                 onOpenAttachment = openAttachment,
                             )
 
@@ -339,34 +353,16 @@ fun MessageDetailScreen(
                                 shape = RoundedCornerShape(22.dp),
                                 strong = true,
                             ) {
-                                if (uiState.viewMode == MessageViewMode.HTML && message.hasHtml) {
-                                    HtmlEmailView(
-                                        rawHtml = message.htmlBody,
-                                        isDarkTheme = isDarkTheme,
+                                SelectionContainer {
+                                    Text(
+                                        text = readableBody.ifBlank { "(This message has no readable content.)" },
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(18.dp),
                                     )
-                                } else {
-                                    val readablePlainText = remember(message.textBody, message.htmlBody) {
-                                        val source = message.textBody.ifBlank { message.htmlBody }
-                                        if (source.contains("<") && source.contains(">")) {
-                                            HtmlCompat.fromHtml(source, HtmlCompat.FROM_HTML_MODE_LEGACY)
-                                                .toString()
-                                                .trim()
-                                                .ifBlank { source.trim() }
-                                        } else {
-                                            source.trim()
-                                        }
-                                    }
-                                    SelectionContainer {
-                                        Text(
-                                            text = readablePlainText.ifBlank { "(This message has no readable content.)" },
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .verticalScroll(rememberScrollState())
-                                                .padding(16.dp),
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -416,9 +412,7 @@ fun MessageDetailScreen(
 @Composable
 private fun MessageHeaderCard(
     message: MessageDetail,
-    viewMode: MessageViewMode,
     downloadingAttachmentId: String?,
-    onSelectViewMode: (MessageViewMode) -> Unit,
     onOpenAttachment: (MessageAttachment) -> Unit,
 ) {
     GlassCard(
@@ -539,26 +533,6 @@ private fun MessageHeaderCard(
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            if (message.hasHtml) {
-                Spacer(modifier = Modifier.height(12.dp))
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = viewMode == MessageViewMode.HTML,
-                        onClick = { onSelectViewMode(MessageViewMode.HTML) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    ) {
-                        Text("HTML", fontWeight = FontWeight.Medium)
-                    }
-                    SegmentedButton(
-                        selected = viewMode == MessageViewMode.TEXT,
-                        onClick = { onSelectViewMode(MessageViewMode.TEXT) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    ) {
-                        Text("Plain Text", fontWeight = FontWeight.Medium)
                     }
                 }
             }

@@ -490,9 +490,17 @@ class TempMailRepository(
     )
 
     private fun MessageDetailDto.toDomain(): MessageDetail {
-        val combinedHtml = html.joinToString(separator = "\n").trim()
-        val resolvedText = text?.trim().takeUnless { it.isNullOrBlank() }
+        val emptyPreRegex = Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE)
+        val combinedHtml = html.joinToString(separator = "\n")
+            .replace(emptyPreRegex, "")
+            .trim()
+        val resolvedText = text
+            ?.replace(emptyPreRegex, "")
+            ?.trim()
+            ?.takeUnless { it.isBlank() }
             ?: EmailContentHelper.htmlToPlainText(combinedHtml)
+                .replace(emptyPreRegex, "")
+                .trim()
         return MessageDetail(
             id = id,
             from = from.toDomain(),

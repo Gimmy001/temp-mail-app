@@ -182,13 +182,20 @@ class GuerrillaMailClient(
             obj.stringField("mail_text"),
             obj.stringField("text"),
             obj.stringField("mail_excerpt"),
-        ).firstOrNull { it.isNotBlank() }.orEmpty()
+        ).firstOrNull { candidate ->
+            val cleaned = EmailContentHelper.htmlToPlainText(candidate)
+                .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
+                .trim()
+            cleaned.isNotBlank()
+        }.orEmpty()
         val looksLikeHtml = rawBody.contains("<") && rawBody.contains(">")
         val htmlBody = if (looksLikeHtml) rawBody else ""
         val textBody = if (looksLikeHtml) {
-            EmailContentHelper.htmlToPlainText(rawBody).ifBlank { rawBody }
+            EmailContentHelper.htmlToPlainText(rawBody)
+                .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
+                .trim()
         } else {
-            rawBody
+            rawBody.trim()
         }
         val createdAt = formatEpochSeconds(obj.longField("mail_timestamp"))
             .ifBlank { obj.stringField("mail_date") }
@@ -392,15 +399,18 @@ class MaildropClient(
             ?: throw IOException("Message is no longer available or expired.")
         val rawHtml = msg.stringField("html").trim()
         val rawData = msg.stringField("data").trim()
+        val cleanedHtmlText = cleanHtmlToText(rawHtml)
         val extractedFromRaw = extractPlainBodyFromRawEmail(rawData)
-        val combinedSource = rawHtml.ifBlank { extractedFromRaw.ifBlank { rawData } }
-        val looksLikeHtml = combinedSource.contains("<") && combinedSource.contains(">")
-        val htmlBody = if (looksLikeHtml) combinedSource else ""
-        val textBody = when {
-            looksLikeHtml -> EmailContentHelper.htmlToPlainText(combinedSource).ifBlank { extractedFromRaw.ifBlank { combinedSource } }
-            rawHtml.isNotBlank() -> rawHtml
-            extractedFromRaw.isNotBlank() -> extractedFromRaw
-            else -> rawData
+        val cleanedRawText = cleanHtmlToText(extractedFromRaw)
+        val finalTextBody = when {
+            cleanedHtmlText.isNotBlank() -> cleanedHtmlText
+            cleanedRawText.isNotBlank() -> cleanedRawText
+            else -> extractReadableFallback(rawData)
+        }
+        val effectiveHtml = if (cleanedHtmlText.isNotBlank() && rawHtml.contains("<") && rawHtml.contains(">")) {
+            rawHtml
+        } else {
+            ""
         }
         MessageDetail(
             id = msg.stringField("id").ifBlank { messageId },
@@ -408,8 +418,8 @@ class MaildropClient(
             to = listOf(EmailParticipant(name = "", address = account.address)),
             cc = emptyList(),
             subject = msg.stringField("subject").ifBlank { "(No subject)" },
-            textBody = textBody,
-            htmlBody = htmlBody,
+            textBody = finalTextBody,
+            htmlBody = effectiveHtml,
             seen = true,
             hasAttachments = false,
             attachments = emptyList(),
@@ -437,15 +447,92 @@ class MaildropClient(
             executeGraphQl(payload)
         }
 
+    private fun cleanHtmlToText(raw: String): String {
+        if (raw.isBlank()) return ""
+        // Drop empty tags like <pre></pre>, <div></div>, etc.
+        val stripped = EmailContentHelper.htmlToPlainText(raw)
+        return stripped
+            .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
+
     private fun extractPlainBodyFromRawEmail(raw: String): String {
         if (raw.isBlank()) return ""
         val normalized = raw.replace("\r\n", "\n")
         val separatorIndex = normalized.indexOf("\n\n")
-        return if (separatorIndex >= 0 && separatorIndex + 2 < normalized.length) {
-            normalized.substring(separatorIndex + 2).trim()
+        val headers = if (separatorIndex >= 0) normalized.substring(0, separatorIndex) else ""
+        val body = if (separatorIndex >= 0 && separatorIndex + 2 < normalized.length) {
+            normalized.substring(separatorIndex + 2)
         } else {
-            normalized.trim()
+            normalized
         }
+
+        // Handle multipart MIME emails (e.g. Gmail / Outlook)
+        val boundaryMatch = Regex("""boundary\s*=\s*"?([^"\s;]+)"?""", RegexOption.IGNORE_CASE)
+            .find(headers)
+        if (boundaryMatch != null) {
+            val boundary = boundaryMatch.groupValues[1]
+            val parts = body.split("--$boundary")
+            var htmlCandidate = ""
+            for (part in parts) {
+                val trimmedPart = part.trim()
+                if (trimmedPart.isEmpty() || trimmedPart == "--") continue
+                val partSep = trimmedPart.indexOf("\n\n")
+                if (partSep < 0) continue
+                val partHeaders = trimmedPart.substring(0, partSep)
+                val partBody = trimmedPart.substring(partSep + 2).trim()
+                val decoded = decodeTransferEncoding(partBody, partHeaders)
+                if (partHeaders.contains("text/plain", ignoreCase = true)) {
+                    val clean = cleanHtmlToText(decoded)
+                    if (clean.isNotBlank()) return clean
+                } else if (partHeaders.contains("text/html", ignoreCase = true) && htmlCandidate.isBlank()) {
+                    val clean = cleanHtmlToText(decoded)
+                    if (clean.isNotBlank()) htmlCandidate = clean
+                }
+            }
+            if (htmlCandidate.isNotBlank()) return htmlCandidate
+        }
+
+        return decodeTransferEncoding(body, headers).trim()
+    }
+
+    private fun decodeTransferEncoding(body: String, headers: String): String {
+        if (headers.contains("quoted-printable", ignoreCase = true)) {
+            return decodeQuotedPrintable(body)
+        }
+        return body
+    }
+
+    private fun decodeQuotedPrintable(input: String): String {
+        val unfolded = input.replace("=\n", "")
+        val bytes = ArrayList<Byte>(unfolded.length)
+        var i = 0
+        while (i < unfolded.length) {
+            val c = unfolded[i]
+            if (c == '=' && i + 2 < unfolded.length) {
+                val hex = unfolded.substring(i + 1, i + 3)
+                val value = hex.toIntOrNull(16)
+                if (value != null) {
+                    bytes.add(value.toByte())
+                    i += 3
+                    continue
+                }
+            }
+            bytes.add(c.code.toByte())
+            i++
+        }
+        return String(bytes.toByteArray(), Charsets.UTF_8)
+    }
+
+    private fun extractReadableFallback(rawData: String): String {
+        val normalized = rawData.replace("\r\n", "\n")
+        val sep = normalized.indexOf("\n\n")
+        val candidate = if (sep >= 0 && sep + 2 < normalized.length) {
+            normalized.substring(sep + 2)
+        } else {
+            normalized
+        }
+        return cleanHtmlToText(candidate)
     }
 
     private fun resolveMailbox(account: TempAccount): String {
