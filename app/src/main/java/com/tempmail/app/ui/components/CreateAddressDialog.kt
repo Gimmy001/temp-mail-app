@@ -28,13 +28,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.tempmail.app.model.MailDomain
+import com.tempmail.app.ui.theme.LocalGhostGlass
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,9 +52,13 @@ fun CreateAddressDialog(
     onCreateCustom: (localPart: String, domain: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val glass = LocalGhostGlass.current
+    val haptics = LocalHapticFeedback.current
     var username by remember { mutableStateOf("") }
     var selectedDomain by remember { mutableStateOf(domains.firstOrNull()?.domain ?: "") }
     var domainMenuExpanded by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+    var shakeCount by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(domains) {
         if (selectedDomain.isEmpty() && domains.isNotEmpty()) {
@@ -58,14 +66,33 @@ fun CreateAddressDialog(
         }
     }
 
+    LaunchedEffect(errorMessage) {
+        if (!errorMessage.isNullOrBlank()) {
+            shakeCount += 1
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = { if (!isCreating) onDismiss() },
-        shape = RoundedCornerShape(20.dp),
+        containerColor = glass.glassSurfaceStrong,
+        shape = RoundedCornerShape(26.dp),
+        modifier = Modifier.errorShake(shakeCount),
         title = {
-            Text(
-                text = "New disposable address",
-                style = MaterialTheme.typography.titleLarge,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GhostMascot(
+                    size = 30.dp,
+                    mood = if (!errorMessage.isNullOrBlank() || localError != null) GhostMood.SAD else GhostMood.HAPPY,
+                    moodTrigger = shakeCount,
+                )
+                Text(
+                    text = "New Ghost Address",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
         },
         text = {
             Column(
@@ -74,17 +101,20 @@ fun CreateAddressDialog(
             ) {
                 if (hasExistingMessages) {
                     Text(
-                        text = "Switching replaces your current inbox. You won't be able to view previous messages once replaced.",
+                        text = "Switching replaces your current locked inbox session.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
                 Button(
-                    onClick = onGenerateRandom,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onGenerateRandom()
+                    },
                     enabled = !isCreating,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                 ) {
                     if (isCreating) {
                         CircularProgressIndicator(
@@ -93,7 +123,7 @@ fun CreateAddressDialog(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Creating...")
+                        Text("Summoning...")
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
@@ -121,12 +151,16 @@ fun CreateAddressDialog(
 
                 OutlinedTextField(
                     value = username,
-                    onValueChange = { username = it },
+                    onValueChange = {
+                        username = it
+                        if (localError != null) localError = null
+                    },
                     enabled = !isCreating,
                     label = { Text("Username") },
-                    placeholder = { Text("e.g. newsletter.2026") },
+                    placeholder = { Text("e.g. ghost.otp") },
+                    isError = localError != null,
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -159,7 +193,7 @@ fun CreateAddressDialog(
                             trailingIcon = {
                                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = domainMenuExpanded)
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable),
@@ -181,10 +215,11 @@ fun CreateAddressDialog(
                     }
                 }
 
-                if (!errorMessage.isNullOrBlank()) {
+                val displayedError = localError ?: errorMessage
+                if (!displayedError.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = errorMessage,
+                        text = displayedError,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -193,9 +228,20 @@ fun CreateAddressDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onCreateCustom(username, selectedDomain.ifBlank { null }) },
-                enabled = !isCreating && username.trim().length >= 3,
-                shape = RoundedCornerShape(10.dp),
+                onClick = {
+                    val trimmed = username.trim()
+                    if (trimmed.length < 3) {
+                        localError = "Enter at least 3 characters for a custom username."
+                        shakeCount += 1
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    } else {
+                        localError = null
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCreateCustom(trimmed, selectedDomain.ifBlank { null })
+                    }
+                },
+                enabled = !isCreating,
+                shape = RoundedCornerShape(12.dp),
             ) {
                 Text("Use Custom")
             }

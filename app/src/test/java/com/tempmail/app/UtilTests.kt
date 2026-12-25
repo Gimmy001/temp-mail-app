@@ -2,10 +2,12 @@ package com.tempmail.app
 
 import com.tempmail.app.util.EmailContentHelper
 import com.tempmail.app.util.FormatUtils
+import com.tempmail.app.util.OtpExtractor
 import com.tempmail.app.util.RandomCredentialsGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -52,5 +54,16 @@ class UtilTests {
 
         val plain = EmailContentHelper.htmlToPlainText("<p>Code:&nbsp;<b>1234</b></p><br/><p>Thanks &amp; bye</p>")
         assertEquals("Code: 1234\n\nThanks & bye", plain)
+    }
+
+    @Test
+    fun otpExtractorDetectsCodesAndFormatsCountdown() {
+        assertEquals("482910", OtpExtractor.extractOtp("Your verification code is 482910"))
+        assertEquals("7391", OtpExtractor.extractOtp("Use OTP: 7391 to sign in"))
+        assertEquals("12345678", OtpExtractor.extractOtp("Security token 12345678"))
+        assertNull(OtpExtractor.extractOtp("Welcome to Ghost Mail 2026"))
+        assertEquals("10:00", OtpExtractor.formatCountdown(600))
+        assertEquals("00:45", OtpExtractor.formatCountdown(45))
+        assertEquals("00:00", OtpExtractor.formatCountdown(-5))
     }
 }

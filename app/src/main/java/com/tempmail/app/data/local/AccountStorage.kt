@@ -11,6 +11,12 @@ interface AccountStorage {
     fun clearAccount()
     fun isDarkModeOverride(): Boolean?
     fun setDarkModeOverride(enabled: Boolean?)
+    fun getSessionExpiryMillis(): Long = 0L
+    fun setSessionExpiryMillis(expiryMillis: Long) {}
+    fun getSessionDurationMinutes(): Int = 10
+    fun setSessionDurationMinutes(minutes: Int) {}
+    fun isPremiumPreview(): Boolean = false
+    fun setPremiumPreview(enabled: Boolean) {}
 }
 
 class SharedPrefsAccountStorage(context: Context) : AccountStorage {
@@ -56,6 +62,7 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
             .remove(KEY_TOKEN)
             .remove(KEY_CREATED_AT)
             .remove(KEY_PROVIDER)
+            .remove(KEY_SESSION_EXPIRY)
             .apply()
     }
 
@@ -73,6 +80,26 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         }.apply()
     }
 
+    override fun getSessionExpiryMillis(): Long = prefs.getLong(KEY_SESSION_EXPIRY, 0L)
+
+    override fun setSessionExpiryMillis(expiryMillis: Long) {
+        prefs.edit().putLong(KEY_SESSION_EXPIRY, expiryMillis).apply()
+    }
+
+    override fun getSessionDurationMinutes(): Int =
+        prefs.getInt(KEY_SESSION_DURATION, 10).let { if (it >= 30) 30 else 10 }
+
+    override fun setSessionDurationMinutes(minutes: Int) {
+        val safe = if (minutes >= 30) 30 else 10
+        prefs.edit().putInt(KEY_SESSION_DURATION, safe).apply()
+    }
+
+    override fun isPremiumPreview(): Boolean = prefs.getBoolean(KEY_PREMIUM_PREVIEW, false)
+
+    override fun setPremiumPreview(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PREMIUM_PREVIEW, enabled).apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "tempmail_prefs"
         const val KEY_ID = "account_id"
@@ -82,5 +109,8 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         const val KEY_CREATED_AT = "account_created_at"
         const val KEY_PROVIDER = "account_provider"
         const val KEY_DARK_MODE = "dark_mode_override"
+        const val KEY_SESSION_EXPIRY = "session_expiry_millis"
+        const val KEY_SESSION_DURATION = "session_duration_minutes"
+        const val KEY_PREMIUM_PREVIEW = "premium_preview"
     }
 }

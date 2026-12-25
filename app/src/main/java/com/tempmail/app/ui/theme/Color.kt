@@ -2,49 +2,63 @@ package com.tempmail.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Primary brand teal
-val TealPrimaryLight = Color(0xFF0F766E)
-val TealOnPrimaryLight = Color(0xFFFFFFFF)
-val TealPrimaryContainerLight = Color(0xFFCCFBF1)
-val TealOnPrimaryContainerLight = Color(0xFF042F2E)
+// Soft Rose-Pink & Blush-Lavender Light Glass palette (Day Mode)
+val RosePrimaryLight = Color(0xFFD9468F)
+val RoseOnPrimaryLight = Color(0xFFFFFFFF)
+val RosePrimaryContainerLight = Color(0xFFFFE4F1)
+val RoseOnPrimaryContainerLight = Color(0xFF5C0A34)
 
-val TealPrimaryDark = Color(0xFF2DD4BF)
-val TealOnPrimaryDark = Color(0xFF042F2E)
-val TealPrimaryContainerDark = Color(0xFF134E4A)
-val TealOnPrimaryContainerDark = Color(0xFF99F6E4)
+val LavenderSecondaryLight = Color(0xFF9368E6)
+val LavenderOnSecondaryLight = Color(0xFFFFFFFF)
+val LavenderContainerLight = Color(0xFFF1E9FF)
+val LavenderOnContainerLight = Color(0xFF2D165E)
 
-// Neutral slate light palette
-val SlateBackgroundLight = Color(0xFFF4F6F9)
-val SlateSurfaceLight = Color(0xFFFFFFFF)
-val SlateSurfaceVariantLight = Color(0xFFEAF0F5)
-val SlateOnSurfaceLight = Color(0xFF0F172A)
-val SlateOnSurfaceVariantLight = Color(0xFF475569)
-val SlateOutlineLight = Color(0xFFCBD5E1)
-val SlateOutlineVariantLight = Color(0xFFE2E8F0)
+val BlushBackgroundLight = Color(0xFFFFF4F9)
+val BlushSurfaceLight = Color(0xCCFFFFFF)
+val BlushSurfaceVariantLight = Color(0xB8F9EAF6)
+val BlushOnSurfaceLight = Color(0xFF2B1424)
+val BlushOnSurfaceVariantLight = Color(0xFF6F4D66)
+val BlushOutlineLight = Color(0xFFE7C5D8)
+val BlushOutlineVariantLight = Color(0xFFF3DCEA)
 
-// Neutral slate dark palette
-val SlateBackgroundDark = Color(0xFF0D1117)
-val SlateSurfaceDark = Color(0xFF161B22)
-val SlateSurfaceVariantDark = Color(0xFF1F2733)
-val SlateOnSurfaceDark = Color(0xFFF1F5F9)
-val SlateOnSurfaceVariantDark = Color(0xFF94A3B8)
-val SlateOutlineDark = Color(0xFF334155)
-val SlateOutlineVariantDark = Color(0xFF232C3A)
+// Deep Berry-Pink & Obsidian Dark Glass palette (Night Mode)
+val BerryPrimaryDark = Color(0xFFFF79B9)
+val BerryOnPrimaryDark = Color(0xFF3E0521)
+val BerryPrimaryContainerDark = Color(0xFF5A1638)
+val BerryOnPrimaryContainerDark = Color(0xFFFFD8EA)
+
+val LavenderSecondaryDark = Color(0xFFC4A7FF)
+val LavenderOnSecondaryDark = Color(0xFF261052)
+val LavenderContainerDark = Color(0xFF321E5A)
+val LavenderOnContainerDark = Color(0xFFECE1FF)
+
+val ObsidianBackgroundDark = Color(0xFF140C17)
+val ObsidianSurfaceDark = Color(0xBF221426)
+val ObsidianSurfaceVariantDark = Color(0xB32F1C34)
+val ObsidianOnSurfaceDark = Color(0xFFFCEEF6)
+val ObsidianOnSurfaceVariantDark = Color(0xFFC9A8BE)
+val ObsidianOutlineDark = Color(0xFF5A3752)
+val ObsidianOutlineVariantDark = Color(0xFF3F233A)
 
 // Semantic colors
-val ActiveGreen = Color(0xFF10B981)
-val DangerRed = Color(0xFFDC2626)
-val DangerRedDark = Color(0xFFF87171)
-val DangerContainerLight = Color(0xFFFEE2E2)
-val DangerContainerDark = Color(0xFF450A0A)
+val ActiveGreen = Color(0xFF22C55E)
+val ActiveGreenDark = Color(0xFF4ADE80)
+val DangerRed = Color(0xFFE11D48)
+val DangerRedDark = Color(0xFFFB7185)
+val DangerContainerLight = Color(0xFFFFE4E6)
+val DangerContainerDark = Color(0xFF4C0519)
+
+val GoldAccent = Color(0xFFF59E0B)
+val SunYellow = Color(0xFFFFC857)
+val MoonLavender = Color(0xFFE5DAFF)
 
 val AvatarPalette = listOf(
-    Color(0xFF0F766E),
-    Color(0xFF2563EB),
-    Color(0xFF7C3AED),
+    Color(0xFFD9468F),
+    Color(0xFF9368E6),
+    Color(0xFFEC4899),
+    Color(0xFF8B5CF6),
+    Color(0xFFF43F5E),
+    Color(0xFFA855F7),
     Color(0xFFDB2777),
-    Color(0xFFEA580C),
-    Color(0xFF059669),
-    Color(0xFF4F46E5),
-    Color(0xFF0284C7),
+    Color(0xFF6366F1),
 )

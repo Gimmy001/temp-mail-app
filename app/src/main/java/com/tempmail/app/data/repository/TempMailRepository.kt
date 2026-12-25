@@ -47,6 +47,32 @@ class TempMailRepository(
         storage.setDarkModeOverride(enabled)
     }
 
+    fun getSessionExpiryMillis(): Long = storage.getSessionExpiryMillis()
+
+    fun getSessionDurationMinutes(): Int = storage.getSessionDurationMinutes()
+
+    fun isPremiumPreview(): Boolean = storage.isPremiumPreview()
+
+    fun setPremiumPreview(enabled: Boolean) {
+        storage.setPremiumPreview(enabled)
+        val duration = if (enabled) 30 else 10
+        storage.setSessionDurationMinutes(duration)
+    }
+
+    fun startOrExtendSession(durationMinutes: Int = getSessionDurationMinutes()): Long {
+        val safeMinutes = if (durationMinutes >= 30) 30 else 10
+        storage.setSessionDurationMinutes(safeMinutes)
+        val expiry = System.currentTimeMillis() + safeMinutes * 60_000L
+        storage.setSessionExpiryMillis(expiry)
+        return expiry
+    }
+
+    fun ensureActiveSessionExpiry(): Long {
+        val current = storage.getSessionExpiryMillis()
+        if (current > 0L) return current
+        return startOrExtendSession(storage.getSessionDurationMinutes())
+    }
+
     suspend fun getOrCreateAccount(): TempAccount {
         return storage.getAccount() ?: createNewAccount()
     }
