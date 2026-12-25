@@ -137,6 +137,11 @@ class GuerrillaMailClient(
                 if (id.isBlank()) return@mapNotNull null
                 val from = parseFromHeader(obj.stringField("mail_from"))
                 val subject = obj.stringField("mail_subject").ifBlank { "(No subject)" }
+                if (from.address.equals("no-reply@guerrillamail.com", ignoreCase = true) ||
+                    subject.contains("Welcome to Guerrilla Mail", ignoreCase = true)
+                ) {
+                    return@mapNotNull null
+                }
                 val excerpt = obj.stringField("mail_excerpt")
                 val readFlag = obj.stringField("mail_read")
                 val hasAtt = obj.stringField("att")

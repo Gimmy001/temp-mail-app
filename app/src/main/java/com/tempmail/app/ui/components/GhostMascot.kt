@@ -392,3 +392,208 @@ private fun DrawScope.drawSparkleStar(
     path.close()
     drawPath(path = path, color = color)
 }
+
+@Composable
+fun GhostNamasteMascot(
+    modifier: Modifier = Modifier,
+    size: Dp = 68.dp,
+) {
+    val glass = LocalGhostGlass.current
+    val infinite = rememberInfiniteTransition(label = "ghost_namaste")
+
+    val bowPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "namaste_bow",
+    )
+
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "namaste_wave",
+    )
+
+    var isBlinking by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2500L)
+            isBlinking = true
+            delay(160L)
+            isBlinking = false
+            delay(350L)
+        }
+    }
+
+    val bowTilt = sin(bowPhase) * 6.5f
+    val bobY = (sin(bowPhase) * 0.04f)
+    val bodyTintTop = if (glass.isDark) Color(0xF0FFF0F8) else Color(0xFAFFFFFF)
+    val bodyTintBottom = if (glass.isDark) Color(0xD8FFB8DC) else Color(0xEEFFD7EB)
+    val outlineColor = if (glass.isDark) Color(0xAAFF8EC6) else Color(0xAAE57DB2)
+    val eyeColor = if (glass.isDark) Color(0xFF331129) else Color(0xFF421633)
+    val blushColor = if (glass.isDark) Color(0xBBFF69B4) else Color(0x99FF7EB6)
+    val glowColor = glass.orbPink
+
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                translationY = bobY * size.toPx()
+                rotationZ = bowTilt
+            },
+    ) {
+        val w = this.size.width
+        val h = this.size.height
+
+        // Soft warm aura
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(glowColor, Color.Transparent),
+                center = Offset(w * 0.5f, h * 0.48f),
+                radius = w * 0.56f,
+            ),
+            radius = w * 0.56f,
+            center = Offset(w * 0.5f, h * 0.48f),
+        )
+
+        // Ghost body with gently waving hem
+        val left = w * 0.16f
+        val right = w * 0.84f
+        val top = h * 0.10f
+        val bodyBottom = h * 0.84f
+        val waveAmp = h * 0.05f
+        val midY = h * 0.45f
+
+        val bodyPath = Path().apply {
+            moveTo(left, midY)
+            cubicTo(left, top - h * 0.02f, right, top - h * 0.02f, right, midY)
+            lineTo(right, bodyBottom)
+            val segments = 3
+            val segWidth = (right - left) / segments
+            for (i in 0 until segments) {
+                val startX = right - i * segWidth
+                val endX = startX - segWidth
+                val ctrlX = (startX + endX) / 2f
+                val direction = if (i % 2 == 0) 1f else -1f
+                val shift = sin(wavePhase + i * 1.3f) * waveAmp * 0.5f
+                quadraticTo(ctrlX, bodyBottom + direction * waveAmp + shift, endX, bodyBottom)
+            }
+            close()
+        }
+
+        drawPath(
+            path = bodyPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(bodyTintTop, bodyTintBottom),
+                startY = top,
+                endY = h * 0.90f,
+            ),
+        )
+        drawPath(
+            path = bodyPath,
+            color = outlineColor,
+            style = Stroke(width = w * 0.03f, cap = StrokeCap.Round),
+        )
+
+        // Specular glass highlight
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.7f),
+            topLeft = Offset(w * 0.27f, h * 0.21f),
+            size = Size(w * 0.13f, h * 0.06f),
+            cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
+        )
+
+        // Rosy blush cheeks
+        drawCircle(color = blushColor, radius = w * 0.065f, center = Offset(w * 0.30f, h * 0.48f))
+        drawCircle(color = blushColor, radius = w * 0.065f, center = Offset(w * 0.70f, h * 0.48f))
+
+        // Eyes (happy squint / blink loop)
+        val leftEye = Offset(w * 0.38f, h * 0.40f)
+        val rightEye = Offset(w * 0.62f, h * 0.40f)
+        if (isBlinking) {
+            drawLine(
+                color = eyeColor,
+                start = Offset(leftEye.x - w * 0.05f, leftEye.y),
+                end = Offset(leftEye.x + w * 0.05f, leftEye.y),
+                strokeWidth = w * 0.038f,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = eyeColor,
+                start = Offset(rightEye.x - w * 0.05f, rightEye.y),
+                end = Offset(rightEye.x + w * 0.05f, rightEye.y),
+                strokeWidth = w * 0.038f,
+                cap = StrokeCap.Round,
+            )
+        } else {
+            drawOval(
+                color = eyeColor,
+                topLeft = Offset(leftEye.x - w * 0.045f, leftEye.y - h * 0.062f),
+                size = Size(w * 0.09f, h * 0.124f),
+            )
+            drawOval(
+                color = eyeColor,
+                topLeft = Offset(rightEye.x - w * 0.045f, rightEye.y - h * 0.062f),
+                size = Size(w * 0.09f, h * 0.124f),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f),
+                radius = w * 0.02f,
+                center = Offset(leftEye.x - w * 0.012f, leftEye.y - h * 0.024f),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f),
+                radius = w * 0.02f,
+                center = Offset(rightEye.x - w * 0.012f, rightEye.y - h * 0.024f),
+            )
+        }
+
+        // Serene smile
+        val smilePath = Path().apply {
+            moveTo(w * 0.44f, h * 0.50f)
+            quadraticTo(w * 0.50f, h * 0.56f, w * 0.56f, h * 0.50f)
+        }
+        drawPath(
+            path = smilePath,
+            color = eyeColor,
+            style = Stroke(width = w * 0.028f, cap = StrokeCap.Round),
+        )
+
+        // Folded hands (Namaste gesture) gently rising with the bow
+        val handsLift = sin(bowPhase) * h * 0.018f
+        val leftHand = Path().apply {
+            moveTo(w * 0.495f, h * 0.57f - handsLift)
+            quadraticTo(w * 0.39f, h * 0.64f - handsLift, w * 0.42f, h * 0.74f - handsLift)
+            lineTo(w * 0.495f, h * 0.73f - handsLift)
+            close()
+        }
+        val rightHand = Path().apply {
+            moveTo(w * 0.505f, h * 0.57f - handsLift)
+            quadraticTo(w * 0.61f, h * 0.64f - handsLift, w * 0.58f, h * 0.74f - handsLift)
+            lineTo(w * 0.505f, h * 0.73f - handsLift)
+            close()
+        }
+        val handFill = if (glass.isDark) Color(0xFFFFD8EC) else Color(0xFFFFE4F2)
+        val handStroke = glass.accentPink.copy(alpha = 0.78f)
+        drawPath(path = leftHand, color = handFill)
+        drawPath(path = leftHand, color = handStroke, style = Stroke(width = w * 0.024f, cap = StrokeCap.Round))
+        drawPath(path = rightHand, color = handFill)
+        drawPath(path = rightHand, color = handStroke, style = Stroke(width = w * 0.024f, cap = StrokeCap.Round))
+
+        // Tiny welcoming sparkle beside Ghost
+        rotate(degrees = sin(wavePhase) * 18f, pivot = Offset(w * 0.85f, h * 0.22f)) {
+            drawSparkleStar(
+                center = Offset(w * 0.85f, h * 0.22f),
+                outerRadius = w * 0.072f,
+                color = glass.accentLavender.copy(alpha = 0.85f),
+            )
+        }
+    }
+}

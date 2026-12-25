@@ -678,3 +678,47 @@ fun Modifier.errorShake(trigger: Int): Modifier = composed {
         translationX = offsetX.value
     }
 }
+
+@Composable
+fun GlassSnackbarHost(
+    hostState: androidx.compose.material3.SnackbarHostState,
+    modifier: Modifier = Modifier,
+) {
+    val glass = LocalGhostGlass.current
+    androidx.compose.material3.SnackbarHost(
+        hostState = hostState,
+        modifier = modifier,
+    ) { data ->
+        Surface(
+            shape = CircleShape,
+            color = if (glass.isDark) Color(0xE036163C) else Color(0xEAFFE4F2),
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(glass.glassHighlight, glass.accentPink.copy(alpha = 0.6f), glass.accentLavender.copy(alpha = 0.55f)),
+                ),
+            ),
+            shadowElevation = 8.dp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GhostMascot(
+                    size = 20.dp,
+                    mood = GhostMood.HAPPY,
+                )
+                Text(
+                    text = data.visuals.message,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}

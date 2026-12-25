@@ -77,6 +77,7 @@ import com.tempmail.app.ui.components.GhostGlassBackground
 import com.tempmail.app.ui.components.GhostMascot
 import com.tempmail.app.ui.components.GhostMood
 import com.tempmail.app.ui.components.GlassCard
+import com.tempmail.app.ui.components.GlassSnackbarHost
 import com.tempmail.app.ui.components.HtmlEmailView
 import com.tempmail.app.ui.components.SenderAvatar
 import com.tempmail.app.ui.theme.LocalGhostGlass
@@ -360,7 +361,7 @@ fun MessageDetailScreen(
                     }
                 }
 
-                SnackbarHost(
+                GlassSnackbarHost(
                     hostState = snackbarHostState,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

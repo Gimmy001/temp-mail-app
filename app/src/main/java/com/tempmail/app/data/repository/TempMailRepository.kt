@@ -93,6 +93,20 @@ class TempMailRepository(
         return guerrillaMailClient.supportedDomains() + maildropClient.supportedDomains()
     }
 
+    suspend fun shuffleRandomAccount(currentDomain: String? = null): TempAccount {
+        val localPart = RandomCredentialsGenerator.generateLocalPart()
+        val domainPool = (guerrillaMailClient.supportedDomains() + maildropClient.supportedDomains())
+            .map { it.domain }
+            .distinct()
+        val normalizedCurrent = currentDomain?.trim()?.lowercase()
+        val candidates = domainPool.filter { it.lowercase() != normalizedCurrent }.ifEmpty { domainPool }
+        val pickedDomain = candidates.randomOrNull()
+        return createNewAccount(
+            customLocalPart = localPart,
+            selectedDomain = pickedDomain,
+        )
+    }
+
     suspend fun createNewAccount(
         customLocalPart: String? = null,
         selectedDomain: String? = null,
@@ -117,11 +131,30 @@ class TempMailRepository(
                 guerrillaMailClient.supportedDomains().any {
                     it.domain.equals(normalizedDomain, ignoreCase = true)
                 } -> {
-                    guerrillaMailClient.createAccount(sanitizedCustomLocal, normalizedDomain)
+                    try {
+                        guerrillaMailClient.createAccount(sanitizedCustomLocal, normalizedDomain)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Silently fall back to Maildrop on Guerrilla Mail HTTP 5xx/521 or network errors.
+                        maildropClient.createAccount(sanitizedCustomLocal, MaildropClient.DOMAIN)
+                    }
                 }
 
                 else -> {
-                    createMailTmAccount(sanitizedCustomLocal, normalizedDomain)
+                    try {
+                        createMailTmAccount(sanitizedCustomLocal, normalizedDomain)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        try {
+                            guerrillaMailClient.createAccount(sanitizedCustomLocal, selectedDomain = null)
+                        } catch (ge: CancellationException) {
+                            throw ge
+                        } catch (_: Exception) {
+                            maildropClient.createAccount(sanitizedCustomLocal, MaildropClient.DOMAIN)
+                        }
+                    }
                 }
             }
             storage.saveAccount(newAccount)
@@ -213,7 +246,7 @@ class TempMailRepository(
 
     suspend fun fetchMessages(): List<MessageSummary> {
         val account = getOrCreateAccount()
-        return when (account.provider) {
+        val rawMessages = when (account.provider) {
             MailProvider.MAIL_TM -> executeWithTokenRefresh(account) { token ->
                 api.getMessages(authorization = bearer(token), page = 1)
                     .members
@@ -221,9 +254,30 @@ class TempMailRepository(
                     .map { it.toDomain() }
             }
 
-            MailProvider.GUERRILLA_MAIL -> guerrillaMailClient.fetchMessages(account)
+            MailProvider.GUERRILLA_MAIL -> {
+                try {
+                    guerrillaMailClient.fetchMessages(account)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Seamlessly switch to Maildrop on Guerrilla Mail HTTP 5xx/521 errors
+                    val fallbackLocal = account.address.substringBefore("@").ifBlank {
+                        RandomCredentialsGenerator.generateLocalPart()
+                    }
+                    val fallbackAccount = maildropClient.createAccount(fallbackLocal, MaildropClient.DOMAIN)
+                    storage.saveAccount(fallbackAccount)
+                    maildropClient.fetchMessages(fallbackAccount)
+                }
+            }
+
             MailProvider.MAILDROP -> maildropClient.fetchMessages(account)
         }
+        return rawMessages.filterNot { isDefaultServerWelcome(it) }
+    }
+
+    private fun isDefaultServerWelcome(message: MessageSummary): Boolean {
+        return message.from.address.equals("no-reply@guerrillamail.com", ignoreCase = true) ||
+            message.subject.contains("Welcome to Guerrilla Mail", ignoreCase = true)
     }
 
     suspend fun fetchMessageDetail(messageId: String): MessageDetail {

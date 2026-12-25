@@ -215,8 +215,9 @@ class InboxViewModel(
                 _uiState.update { it.copy(ghostMood = GhostMood.SCANNING) }
             }
             try {
-                val account = repository.getOrCreateAccount()
+                val initialAccount = repository.getOrCreateAccount()
                 val messages = repository.fetchMessages()
+                val account = repository.getCachedAccount() ?: initialAccount
                 val newestUnseen = if (hasCompletedInitialFetch) {
                     messages.firstOrNull { it.id !in knownMessageIds }
                 } else {

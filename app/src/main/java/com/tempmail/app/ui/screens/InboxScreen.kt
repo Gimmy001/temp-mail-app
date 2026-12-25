@@ -98,10 +98,12 @@ import com.tempmail.app.ui.components.FloatingBrandBadge
 import com.tempmail.app.ui.components.GhostGlassBackground
 import com.tempmail.app.ui.components.GhostMascot
 import com.tempmail.app.ui.components.GhostMood
+import com.tempmail.app.ui.components.GhostNamasteMascot
 import com.tempmail.app.ui.components.GhostSplashOverlay
 import com.tempmail.app.ui.components.GhostTab
 import com.tempmail.app.ui.components.GlassBottomNavBar
 import com.tempmail.app.ui.components.GlassCard
+import com.tempmail.app.ui.components.GlassSnackbarHost
 import com.tempmail.app.ui.components.MessageRow
 import com.tempmail.app.ui.components.ToastDropBanner
 import com.tempmail.app.ui.components.errorShake
@@ -297,8 +299,8 @@ fun InboxScreen(
                     }
                 }
 
-                // Snackbar host floating above the bottom bar
-                SnackbarHost(
+                // Frosted pink-glass snackbar pill floating above the bottom bar
+                GlassSnackbarHost(
                     hostState = snackbarHostState,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -774,159 +776,46 @@ private fun HomeTabContent(
             }
         }
 
-        // Recent Messages Preview
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Recent mail",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (uiState.messages.isNotEmpty()) {
-                TextButton(onClick = onOpenInbox) {
-                    Text("View all", color = glass.accentPink, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        if (uiState.messages.isEmpty()) {
-            GlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 26.dp, horizontal = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    GhostMascot(
-                        size = 58.dp,
-                        mood = if (uiState.isRefreshing) GhostMood.SCANNING else GhostMood.IDLE,
-                        moodTrigger = uiState.ghostMoodTrigger,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Waiting for incoming emails",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "OTPs and verification links appear here automatically.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onRandomAddress,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, glass.accentPink.copy(alpha = 0.4f)),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = glass.accentPink,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Shuffle Address", color = glass.accentPink, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        } else {
-            uiState.messages.take(2).forEach { msg ->
-                RecentMessagePreviewCard(
-                    message = msg,
-                    onClick = { onOpenMessage(msg.id) },
-                    onCopyOtp = onCopyOtp,
-                )
-            }
-        }
-
         Spacer(modifier = Modifier.height(6.dp))
     }
 }
 
 @Composable
-private fun RecentMessagePreviewCard(
-    message: MessageSummary,
-    onClick: () -> Unit,
-    onCopyOtp: (String) -> Unit,
+private fun NamasteWelcomeCard(
+    modifier: Modifier = Modifier,
 ) {
     val glass = LocalGhostGlass.current
-    val otp = remember(message.subject, message.intro) {
-        OtpExtractor.extractOtp(message.subject, message.intro)
-    }
     GlassCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() },
-        shape = RoundedCornerShape(20.dp),
-        strong = !message.seen,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        strong = true,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(glass.accentPink.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
+            GhostNamasteMascot(size = 64.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.MailOutline,
-                    contentDescription = null,
-                    tint = glass.accentPink,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = message.from.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (!message.seen) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = message.subject,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (otp != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = glass.otpContainer,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { onCopyOtp(otp) },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = otp,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = glass.otpContent,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        text = "Welcome to Ghost Mail",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = glass.accentPink,
                     )
                 }
-            } else {
                 Text(
-                    text = FormatUtils.formatRelativeTime(message.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Namaste! Your private disposable inbox is active and ready. Incoming OTPs and emails will appear right here automatically.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1073,31 +962,6 @@ private fun InboxTabContent(
                     }
                 }
 
-                uiState.messages.isEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .verticalScroll(rememberScrollState())
-                            .padding(32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        GhostMascot(size = 86.dp, mood = GhostMood.IDLE)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Your inbox is ghostly quiet",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Pull down to scan or wait for auto-refresh.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-
                 else -> {
                     LazyColumn(
                         state = listState,
@@ -1105,16 +969,51 @@ private fun InboxTabContent(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(items = uiState.messages, key = { it.id }) { message ->
-                            MessageRow(
-                                message = message,
-                                scrollTiltDegrees = scrollTilt,
-                                onClick = { onOpenMessage(message.id) },
-                                onToggleSeen = { onToggleSeen(message.id) },
-                                onCopyOtpOrSender = onCopyOtpOrSender,
-                                onDelete = { onDeleteMessage(message.id) },
-                            )
+                        item(key = "ghost_mail_welcome") {
+                            NamasteWelcomeCard()
                         }
+
+                        if (uiState.messages.isEmpty()) {
+                            item(key = "ghost_empty_hint") {
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(22.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 22.dp, horizontal = 20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = "Waiting for incoming mail",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Pull down to scan or wait for auto-refresh every 15s.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(items = uiState.messages, key = { it.id }) { message ->
+                                MessageRow(
+                                    message = message,
+                                    scrollTiltDegrees = scrollTilt,
+                                    onClick = { onOpenMessage(message.id) },
+                                    onToggleSeen = { onToggleSeen(message.id) },
+                                    onCopyOtpOrSender = onCopyOtpOrSender,
+                                    onDelete = { onDeleteMessage(message.id) },
+                                )
+                            }
+                        }
+
                         item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
                 }
