@@ -266,16 +266,16 @@ class GuerrillaMailClient(
         private const val USER_AGENT = "TempMailAndroid/1.0"
 
         val KNOWN_DOMAINS = listOf(
-            "guerrillamailblock.com",
-            "sharklasers.com",
-            "guerrillamail.info",
-            "grr.la",
-            "guerrillamail.biz",
-            "guerrillamail.com",
             "guerrillamail.de",
+            "sharklasers.com",
+            "grr.la",
+            "guerrillamail.com",
+            "guerrillamailblock.com",
+            "guerrillamail.info",
+            "guerrillamail.biz",
             "guerrillamail.net",
             "guerrillamail.org",
-            "guerrillamail.me",
+            "pokemail.net",
             "spam4.me",
         )
     }

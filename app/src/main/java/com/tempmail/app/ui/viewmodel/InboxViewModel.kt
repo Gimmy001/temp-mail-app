@@ -83,6 +83,7 @@ class InboxViewModel(
     private var toastDismissJob: Job? = null
     private var knownMessageIds: Set<String> = emptySet()
     private var hasCompletedInitialFetch = false
+    private var sessionEpoch: Long = 0L
 
     init {
         startCountdownTicker()
@@ -220,9 +221,14 @@ class InboxViewModel(
             } else {
                 _uiState.update { it.copy(ghostMood = GhostMood.SCANNING) }
             }
+            val requestEpoch = sessionEpoch
             try {
                 val initialAccount = repository.getOrCreateAccount()
                 val messages = repository.fetchMessages()
+                if (requestEpoch != sessionEpoch) {
+                    _uiState.update { it.copy(isRefreshing = false) }
+                    return@launch
+                }
                 val account = repository.getCachedAccount() ?: initialAccount
                 val newestUnseen = if (hasCompletedInitialFetch) {
                     messages.firstOrNull { it.id !in knownMessageIds }
@@ -249,16 +255,20 @@ class InboxViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
+                if (requestEpoch != sessionEpoch) {
+                    _uiState.update { it.copy(isRefreshing = false) }
+                    return@launch
+                }
                 triggerGhostMood(GhostMood.SAD)
                 _uiState.update {
                     it.copy(
                         isRefreshing = false,
                         errorShakeTrigger = if (silent) it.errorShakeTrigger else it.errorShakeTrigger + 1,
-                        errorMessage = if (silent && it.messages.isNotEmpty()) {
+                        errorMessage = if (silent) {
                             it.errorMessage
                         } else {
-                            e.message ?: "Failed to refresh inbox."
+                            "Connection hiccup—retrying automatically..."
                         },
                     )
                 }
@@ -337,10 +347,15 @@ class InboxViewModel(
 
     fun generateRandomAddress(noticeMessage: String = "New Ghost Mail address ready") {
         val currentDomain = _uiState.value.account?.address?.substringAfter("@", "")
+        sessionEpoch += 1
+        knownMessageIds = emptySet()
+        hasCompletedInitialFetch = false
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isCreatingAccount = true,
+                    messages = emptyList(),
+                    newEmailToast = null,
                     errorMessage = null,
                     dialogErrorMessage = null,
                     ghostMood = GhostMood.SCANNING,
@@ -358,6 +373,7 @@ class InboxViewModel(
                     it.copy(
                         account = account,
                         messages = emptyList(),
+                        newEmailToast = null,
                         isInitializing = false,
                         isCreatingAccount = false,
                         lastUpdatedMillis = System.currentTimeMillis(),
@@ -394,10 +410,15 @@ class InboxViewModel(
         selectedDomain: String?,
         closeDialogOnSuccess: Boolean,
     ) {
+        sessionEpoch += 1
+        knownMessageIds = emptySet()
+        hasCompletedInitialFetch = false
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isCreatingAccount = true,
+                    messages = emptyList(),
+                    newEmailToast = null,
                     errorMessage = null,
                     dialogErrorMessage = null,
                     ghostMood = GhostMood.SCANNING,
@@ -418,6 +439,7 @@ class InboxViewModel(
                     it.copy(
                         account = account,
                         messages = emptyList(),
+                        newEmailToast = null,
                         isInitializing = false,
                         isCreatingAccount = false,
                         lastUpdatedMillis = System.currentTimeMillis(),

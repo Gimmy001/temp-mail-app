@@ -39,7 +39,34 @@ class TempMailRepository(
     private val maildropClient: FallbackMailClient = MaildropClient(okHttpClient),
 ) {
 
-    fun getCachedAccount(): TempAccount? = storage.getAccount()
+    @Volatile
+    private var activeAccount: TempAccount? = storage.getAccount()?.let { normalizeAccountProvider(it) }
+
+    fun getCachedAccount(): TempAccount? {
+        val current = activeAccount ?: storage.getAccount()?.let { normalizeAccountProvider(it) }
+        activeAccount = current
+        return current
+    }
+
+    private fun normalizeAccountProvider(account: TempAccount): TempAccount {
+        val domain = account.address.substringAfter("@", "").trim().lowercase()
+        val resolvedProvider = when {
+            domain == MaildropClient.DOMAIN.lowercase() -> MailProvider.MAILDROP
+            domain in GUERRILLA_DOMAIN_SET -> MailProvider.GUERRILLA_MAIL
+            else -> account.provider
+        }
+        return if (resolvedProvider == account.provider) account else account.copy(provider = resolvedProvider)
+    }
+
+    private fun commitActiveSession(account: TempAccount, resetDeletedIds: Boolean = false): TempAccount {
+        val normalized = normalizeAccountProvider(account)
+        if (resetDeletedIds) {
+            storage.clearDeletedMessageIds()
+        }
+        activeAccount = normalized
+        storage.saveAccount(normalized)
+        return normalized
+    }
 
     fun isDarkModeOverride(): Boolean? = storage.isDarkModeOverride()
 
@@ -66,7 +93,9 @@ class TempMailRepository(
     }
 
     fun clearSession() {
+        activeAccount = null
         storage.clearAccount()
+        storage.clearDeletedMessageIds()
     }
 
     fun startOrExtendSession(durationMinutes: Int = getSessionDurationMinutes()): Long {
@@ -84,7 +113,7 @@ class TempMailRepository(
     }
 
     suspend fun getOrCreateAccount(): TempAccount {
-        return storage.getAccount() ?: createNewAccount()
+        return getCachedAccount() ?: createNewAccount()
     }
 
     suspend fun fetchActiveDomains(): List<MailDomain> {
@@ -133,12 +162,13 @@ class TempMailRepository(
 
         val normalizedDomain = selectedDomain?.trim()?.takeIf { it.isNotBlank() }
         if (normalizedDomain != null) {
+            val lowerDomain = normalizedDomain.lowercase()
             val newAccount = when {
-                normalizedDomain.equals(MaildropClient.DOMAIN, ignoreCase = true) -> {
+                lowerDomain == MaildropClient.DOMAIN.lowercase() -> {
                     maildropClient.createAccount(sanitizedCustomLocal, normalizedDomain)
                 }
 
-                guerrillaMailClient.supportedDomains().any {
+                lowerDomain in GUERRILLA_DOMAIN_SET || guerrillaMailClient.supportedDomains().any {
                     it.domain.equals(normalizedDomain, ignoreCase = true)
                 } -> {
                     try {
@@ -167,8 +197,7 @@ class TempMailRepository(
                     }
                 }
             }
-            storage.saveAccount(newAccount)
-            return newAccount
+            return commitActiveSession(newAccount, resetDeletedIds = true)
         }
 
         val errors = mutableListOf<String>()
@@ -176,8 +205,7 @@ class TempMailRepository(
         // 1. Primary provider: Mail.tm
         try {
             val account = createMailTmAccount(sanitizedCustomLocal, selectedDomain = null)
-            storage.saveAccount(account)
-            return account
+            return commitActiveSession(account, resetDeletedIds = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -187,8 +215,7 @@ class TempMailRepository(
         // 2. Fallback provider: Guerrilla Mail
         try {
             val account = guerrillaMailClient.createAccount(sanitizedCustomLocal, selectedDomain = null)
-            storage.saveAccount(account)
-            return account
+            return commitActiveSession(account, resetDeletedIds = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -198,8 +225,7 @@ class TempMailRepository(
         // 3. Fallback provider: Maildrop
         try {
             val account = maildropClient.createAccount(sanitizedCustomLocal, selectedDomain = null)
-            storage.saveAccount(account)
-            return account
+            return commitActiveSession(account, resetDeletedIds = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -275,8 +301,8 @@ class TempMailRepository(
                         RandomCredentialsGenerator.generateLocalPart()
                     }
                     val fallbackAccount = maildropClient.createAccount(fallbackLocal, MaildropClient.DOMAIN)
-                    storage.saveAccount(fallbackAccount)
-                    maildropClient.fetchMessages(fallbackAccount)
+                    val committed = commitActiveSession(fallbackAccount, resetDeletedIds = true)
+                    maildropClient.fetchMessages(committed)
                 }
             }
 
@@ -520,5 +546,8 @@ class TempMailRepository(
 
     private companion object {
         val MERGE_PATCH_MEDIA_TYPE = "application/merge-patch+json".toMediaType()
+        val GUERRILLA_DOMAIN_SET: Set<String> = GuerrillaMailClient.KNOWN_DOMAINS
+            .map { it.lowercase() }
+            .toSet()
     }
 }
