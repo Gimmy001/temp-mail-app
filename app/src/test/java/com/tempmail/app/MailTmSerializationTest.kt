@@ -84,4 +84,40 @@ class MailTmSerializationTest {
         assertEquals(2, detail.html.size)
         assertEquals("receipt.pdf", detail.attachments.single().filename)
     }
+
+    @Test
+    fun parsesPlainMemberDomainsResponse() {
+        val raw = """
+            {
+              "member": [
+                {
+                  "id": "1",
+                  "domain": "plain-member.tm",
+                  "isActive": true,
+                  "isPrivate": false
+                }
+              ],
+              "totalItems": 1
+            }
+        """.trimIndent()
+
+        val result = json.decodeFromString<HydraCollection<DomainDto>>(raw)
+        assertEquals(1, result.totalItems)
+        assertEquals("plain-member.tm", result.members.single().domain)
+    }
+
+    @Test
+    fun parsesTopLevelArrayDomainsResponseWithOmittedIsActive() {
+        val raw = """
+            [
+              { "id": "1", "domain": "array-domain.tm" },
+              { "id": "2", "domain": "disabled-domain.tm", "isActive": false }
+            ]
+        """.trimIndent()
+
+        val result = json.decodeFromString<HydraCollection<DomainDto>>(raw)
+        assertEquals(2, result.totalItems)
+        assertEquals(true, result.members[0].isActive)
+        assertEquals(false, result.members[1].isActive)
+    }
 }

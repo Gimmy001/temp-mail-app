@@ -2,6 +2,7 @@ package com.tempmail.app.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.tempmail.app.model.MailProvider
 import com.tempmail.app.model.TempAccount
 
 interface AccountStorage {
@@ -25,12 +26,14 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         val password = prefs.getString(KEY_PASSWORD, null) ?: return null
         val token = prefs.getString(KEY_TOKEN, null) ?: return null
         val createdAt = prefs.getString(KEY_CREATED_AT, "") ?: ""
+        val provider = MailProvider.fromId(prefs.getString(KEY_PROVIDER, null))
         return TempAccount(
             id = id,
             address = address,
             password = password,
             token = token,
             createdAt = createdAt,
+            provider = provider,
         )
     }
 
@@ -41,6 +44,7 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
             .putString(KEY_PASSWORD, account.password)
             .putString(KEY_TOKEN, account.token)
             .putString(KEY_CREATED_AT, account.createdAt)
+            .putString(KEY_PROVIDER, account.provider.id)
             .apply()
     }
 
@@ -51,6 +55,7 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
             .remove(KEY_PASSWORD)
             .remove(KEY_TOKEN)
             .remove(KEY_CREATED_AT)
+            .remove(KEY_PROVIDER)
             .apply()
     }
 
@@ -75,6 +80,7 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         const val KEY_PASSWORD = "account_password"
         const val KEY_TOKEN = "account_token"
         const val KEY_CREATED_AT = "account_created_at"
+        const val KEY_PROVIDER = "account_provider"
         const val KEY_DARK_MODE = "dark_mode_override"
     }
 }

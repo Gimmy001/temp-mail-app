@@ -1,21 +1,70 @@
 package com.tempmail.app.data.api
 
-import kotlinx.serialization.SerialName
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
-@Serializable
+@Serializable(with = HydraCollectionSerializer::class)
 data class HydraCollection<T>(
-    @SerialName("hydra:member")
     val members: List<T> = emptyList(),
-    @SerialName("hydra:totalItems")
     val totalItems: Int = 0,
 )
+
+class HydraCollectionSerializer<T>(
+    private val elementSerializer: KSerializer<T>,
+) : KSerializer<HydraCollection<T>> {
+
+    private val listSerializer = ListSerializer(elementSerializer)
+    override val descriptor: SerialDescriptor = listSerializer.descriptor
+
+    override fun deserialize(decoder: Decoder): HydraCollection<T> {
+        val jsonDecoder = decoder as? JsonDecoder
+            ?: error("HydraCollectionSerializer can only be used with JSON")
+        val json = jsonDecoder.json
+        return when (val element = jsonDecoder.decodeJsonElement()) {
+            is JsonArray -> {
+                val members = json.decodeFromJsonElement(listSerializer, element)
+                HydraCollection(members = members, totalItems = members.size)
+            }
+
+            is JsonObject -> {
+                val memberElement = element["hydra:member"]
+                    ?: element["member"]
+                    ?: element["items"]
+                    ?: element["data"]
+                val members = if (memberElement is JsonArray) {
+                    json.decodeFromJsonElement(listSerializer, memberElement)
+                } else {
+                    emptyList()
+                }
+                val totalItems = element["hydra:totalItems"]?.jsonPrimitive?.intOrNull
+                    ?: element["totalItems"]?.jsonPrimitive?.intOrNull
+                    ?: members.size
+                HydraCollection(members = members, totalItems = totalItems)
+            }
+
+            else -> HydraCollection()
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: HydraCollection<T>) {
+        listSerializer.serialize(encoder, value.members)
+    }
+}
 
 @Serializable
 data class DomainDto(
     val id: String = "",
     val domain: String = "",
-    val isActive: Boolean = false,
+    val isActive: Boolean = true,
     val isPrivate: Boolean = false,
 )
 

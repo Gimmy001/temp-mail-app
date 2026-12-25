@@ -1,11 +1,24 @@
 package com.tempmail.app.model
 
+enum class MailProvider(val id: String, val displayName: String) {
+    MAIL_TM("mail_tm", "mail.tm"),
+    GUERRILLA_MAIL("guerrilla_mail", "Guerrilla Mail"),
+    MAILDROP("maildrop", "Maildrop");
+
+    companion object {
+        fun fromId(id: String?): MailProvider {
+            return entries.firstOrNull { it.id == id } ?: MAIL_TM
+        }
+    }
+}
+
 data class TempAccount(
     val id: String,
     val address: String,
     val password: String,
     val token: String,
     val createdAt: String = "",
+    val provider: MailProvider = MailProvider.MAIL_TM,
 )
 
 data class MailDomain(
@@ -13,6 +26,7 @@ data class MailDomain(
     val domain: String,
     val isActive: Boolean,
     val isPrivate: Boolean,
+    val provider: MailProvider = MailProvider.MAIL_TM,
 )
 
 data class EmailParticipant(

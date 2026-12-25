@@ -3,19 +3,24 @@ package com.tempmail.app.data.repository
 import com.tempmail.app.data.api.AccountCredentialsRequest
 import com.tempmail.app.data.api.AttachmentDto
 import com.tempmail.app.data.api.DomainDto
+import com.tempmail.app.data.api.FallbackMailClient
+import com.tempmail.app.data.api.GuerrillaMailClient
 import com.tempmail.app.data.api.MailTmApi
+import com.tempmail.app.data.api.MaildropClient
 import com.tempmail.app.data.api.MessageDetailDto
 import com.tempmail.app.data.api.MessageSummaryDto
 import com.tempmail.app.data.api.ParticipantDto
 import com.tempmail.app.data.local.AccountStorage
 import com.tempmail.app.model.EmailParticipant
 import com.tempmail.app.model.MailDomain
+import com.tempmail.app.model.MailProvider
 import com.tempmail.app.model.MessageAttachment
 import com.tempmail.app.model.MessageDetail
 import com.tempmail.app.model.MessageSummary
 import com.tempmail.app.model.TempAccount
 import com.tempmail.app.util.EmailContentHelper
 import com.tempmail.app.util.RandomCredentialsGenerator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -30,6 +35,8 @@ class TempMailRepository(
     private val api: MailTmApi,
     private val storage: AccountStorage,
     private val okHttpClient: OkHttpClient,
+    private val guerrillaMailClient: FallbackMailClient = GuerrillaMailClient(okHttpClient),
+    private val maildropClient: FallbackMailClient = MaildropClient(okHttpClient),
 ) {
 
     fun getCachedAccount(): TempAccount? = storage.getAccount()
@@ -45,6 +52,97 @@ class TempMailRepository(
     }
 
     suspend fun fetchActiveDomains(): List<MailDomain> {
+        val mailTmDomains = try {
+            fetchMailTmActiveDomains()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (mailTmDomains.isNotEmpty()) {
+            return mailTmDomains
+        }
+
+        return guerrillaMailClient.supportedDomains() + maildropClient.supportedDomains()
+    }
+
+    suspend fun createNewAccount(
+        customLocalPart: String? = null,
+        selectedDomain: String? = null,
+    ): TempAccount {
+        val sanitizedCustomLocal = if (!customLocalPart.isNullOrBlank()) {
+            val sanitized = RandomCredentialsGenerator.sanitizeLocalPart(customLocalPart)
+            if (sanitized.length < 3) {
+                throw IllegalArgumentException("Username must be at least 3 valid characters (letters, numbers, ., _, -).")
+            }
+            sanitized
+        } else {
+            null
+        }
+
+        val normalizedDomain = selectedDomain?.trim()?.takeIf { it.isNotBlank() }
+        if (normalizedDomain != null) {
+            val newAccount = when {
+                normalizedDomain.equals(MaildropClient.DOMAIN, ignoreCase = true) -> {
+                    maildropClient.createAccount(sanitizedCustomLocal, normalizedDomain)
+                }
+
+                guerrillaMailClient.supportedDomains().any {
+                    it.domain.equals(normalizedDomain, ignoreCase = true)
+                } -> {
+                    guerrillaMailClient.createAccount(sanitizedCustomLocal, normalizedDomain)
+                }
+
+                else -> {
+                    createMailTmAccount(sanitizedCustomLocal, normalizedDomain)
+                }
+            }
+            storage.saveAccount(newAccount)
+            return newAccount
+        }
+
+        val errors = mutableListOf<String>()
+
+        // 1. Primary provider: Mail.tm
+        try {
+            val account = createMailTmAccount(sanitizedCustomLocal, selectedDomain = null)
+            storage.saveAccount(account)
+            return account
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            errors += "mail.tm: ${e.message ?: e::class.simpleName}"
+        }
+
+        // 2. Fallback provider: Guerrilla Mail
+        try {
+            val account = guerrillaMailClient.createAccount(sanitizedCustomLocal, selectedDomain = null)
+            storage.saveAccount(account)
+            return account
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            errors += "Guerrilla Mail: ${e.message ?: e::class.simpleName}"
+        }
+
+        // 3. Fallback provider: Maildrop
+        try {
+            val account = maildropClient.createAccount(sanitizedCustomLocal, selectedDomain = null)
+            storage.saveAccount(account)
+            return account
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            errors += "Maildrop: ${e.message ?: e::class.simpleName}"
+        }
+
+        throw IOException(
+            "Unable to create a disposable email address with any provider (${errors.joinToString("; ")}).",
+        )
+    }
+
+    private suspend fun fetchMailTmActiveDomains(): List<MailDomain> {
         val response = api.getDomains(page = 1)
         val domains = response.members
             .map { it.toDomain() }
@@ -55,26 +153,12 @@ class TempMailRepository(
         return domains
     }
 
-    suspend fun createNewAccount(
-        customLocalPart: String? = null,
-        selectedDomain: String? = null,
+    private suspend fun createMailTmAccount(
+        customLocalPart: String?,
+        selectedDomain: String?,
     ): TempAccount {
-        val domainName = if (!selectedDomain.isNullOrBlank()) {
-            selectedDomain.trim()
-        } else {
-            fetchActiveDomains().first().domain
-        }
-
-        val localPart = if (!customLocalPart.isNullOrBlank()) {
-            val sanitized = RandomCredentialsGenerator.sanitizeLocalPart(customLocalPart)
-            if (sanitized.length < 3) {
-                throw IllegalArgumentException("Username must be at least 3 valid characters (letters, numbers, ., _, -).")
-            }
-            sanitized
-        } else {
-            RandomCredentialsGenerator.generateLocalPart()
-        }
-
+        val domainName = selectedDomain ?: fetchMailTmActiveDomains().first().domain
+        val localPart = customLocalPart ?: RandomCredentialsGenerator.generateLocalPart()
         val address = "$localPart@$domainName"
         val password = RandomCredentialsGenerator.generatePassword()
         val credentials = AccountCredentialsRequest(address = address, password = password)
@@ -91,36 +175,48 @@ class TempMailRepository(
             throw IOException(parseHttpError(e, "Account created, but failed to obtain access token."))
         }
 
-        val newAccount = TempAccount(
+        return TempAccount(
             id = accountDto.id,
             address = accountDto.address.ifBlank { address },
             password = password,
             token = tokenResponse.token,
             createdAt = accountDto.createdAt,
+            provider = MailProvider.MAIL_TM,
         )
-        storage.saveAccount(newAccount)
-        return newAccount
     }
 
     suspend fun fetchMessages(): List<MessageSummary> {
         val account = getOrCreateAccount()
-        return executeWithTokenRefresh(account) { token ->
-            api.getMessages(authorization = bearer(token), page = 1)
-                .members
-                .filterNot { it.isDeleted }
-                .map { it.toDomain() }
+        return when (account.provider) {
+            MailProvider.MAIL_TM -> executeWithTokenRefresh(account) { token ->
+                api.getMessages(authorization = bearer(token), page = 1)
+                    .members
+                    .filterNot { it.isDeleted }
+                    .map { it.toDomain() }
+            }
+
+            MailProvider.GUERRILLA_MAIL -> guerrillaMailClient.fetchMessages(account)
+            MailProvider.MAILDROP -> maildropClient.fetchMessages(account)
         }
     }
 
     suspend fun fetchMessageDetail(messageId: String): MessageDetail {
         val account = getOrCreateAccount()
-        return executeWithTokenRefresh(account) { token ->
-            api.getMessageDetail(authorization = bearer(token), messageId = messageId).toDomain()
+        return when (account.provider) {
+            MailProvider.MAIL_TM -> executeWithTokenRefresh(account) { token ->
+                api.getMessageDetail(authorization = bearer(token), messageId = messageId).toDomain()
+            }
+
+            MailProvider.GUERRILLA_MAIL -> guerrillaMailClient.fetchMessageDetail(account, messageId)
+            MailProvider.MAILDROP -> maildropClient.fetchMessageDetail(account, messageId)
         }
     }
 
     suspend fun markMessageSeen(messageId: String, seen: Boolean = true) {
         val account = getOrCreateAccount()
+        if (account.provider != MailProvider.MAIL_TM) {
+            return
+        }
         val body = """{"seen":$seen}""".toRequestBody(MERGE_PATCH_MEDIA_TYPE)
         executeWithTokenRefresh(account) { token ->
             val response = api.updateMessageSeen(
@@ -139,22 +235,30 @@ class TempMailRepository(
 
     suspend fun deleteMessage(messageId: String) {
         val account = getOrCreateAccount()
-        executeWithTokenRefresh(account) { token ->
-            val response = api.deleteMessage(
-                authorization = bearer(token),
-                messageId = messageId,
-            )
-            if (response.code() == 401) {
-                throw HttpException(response)
+        when (account.provider) {
+            MailProvider.MAIL_TM -> executeWithTokenRefresh(account) { token ->
+                val response = api.deleteMessage(
+                    authorization = bearer(token),
+                    messageId = messageId,
+                )
+                if (response.code() == 401) {
+                    throw HttpException(response)
+                }
+                if (!response.isSuccessful && response.code() != 404) {
+                    throw IOException("Could not delete message (HTTP ${response.code()}).")
+                }
             }
-            if (!response.isSuccessful && response.code() != 404) {
-                throw IOException("Could not delete message (HTTP ${response.code()}).")
-            }
+
+            MailProvider.GUERRILLA_MAIL -> guerrillaMailClient.deleteMessage(account, messageId)
+            MailProvider.MAILDROP -> maildropClient.deleteMessage(account, messageId)
         }
     }
 
     suspend fun downloadAttachment(attachment: MessageAttachment, destinationDir: File): File {
         val account = getOrCreateAccount()
+        if (account.provider != MailProvider.MAIL_TM) {
+            throw IOException("Attachment downloads are not supported by ${account.provider.displayName}.")
+        }
         val resolvedUrl = resolveAttachmentUrl(attachment.downloadUrl)
         return withContext(Dispatchers.IO) {
             destinationDir.mkdirs()
@@ -254,6 +358,7 @@ class TempMailRepository(
         domain = domain,
         isActive = isActive,
         isPrivate = isPrivate,
+        provider = MailProvider.MAIL_TM,
     )
 
     private fun ParticipantDto.toDomain() = EmailParticipant(

@@ -1,7 +1,9 @@
 package com.tempmail.app
 
 import android.app.Application
+import com.tempmail.app.data.api.GuerrillaMailClient
 import com.tempmail.app.data.api.MailTmApi
+import com.tempmail.app.data.api.MaildropClient
 import com.tempmail.app.data.local.AccountStorage
 import com.tempmail.app.data.local.SharedPrefsAccountStorage
 import com.tempmail.app.data.repository.TempMailRepository
@@ -26,10 +28,17 @@ class AppContainer(application: Application) {
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .addInterceptor { chain ->
-            val request = chain.request().newBuilder()
-                .header("Accept", "application/ld+json, application/json")
-                .build()
-            chain.proceed(request)
+            val original = chain.request()
+            val builder = original.newBuilder()
+            if (original.header("Accept") == null) {
+                val acceptHeader = if (original.url.host.endsWith("mail.tm")) {
+                    "application/ld+json, application/json"
+                } else {
+                    "application/json"
+                }
+                builder.header("Accept", acceptHeader)
+            }
+            chain.proceed(builder.build())
         }
         .apply {
             if (BuildConfig.DEBUG) {
@@ -49,8 +58,16 @@ class AppContainer(application: Application) {
         .build()
 
     val api: MailTmApi = retrofit.create(MailTmApi::class.java)
+    private val guerrillaMailClient = GuerrillaMailClient(okHttpClient, json)
+    private val maildropClient = MaildropClient(okHttpClient, json)
     val storage: AccountStorage = SharedPrefsAccountStorage(application)
-    val repository: TempMailRepository = TempMailRepository(api, storage, okHttpClient)
+    val repository: TempMailRepository = TempMailRepository(
+        api = api,
+        storage = storage,
+        okHttpClient = okHttpClient,
+        guerrillaMailClient = guerrillaMailClient,
+        maildropClient = maildropClient,
+    )
 }
 
 class TempMailApplication : Application() {
