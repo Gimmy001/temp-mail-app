@@ -183,8 +183,9 @@ class GuerrillaMailClient(
             obj.stringField("text"),
             obj.stringField("mail_excerpt"),
         ).firstOrNull { candidate ->
-            val cleaned = EmailContentHelper.htmlToPlainText(candidate)
+            val cleaned = candidate
                 .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
+                .let { EmailContentHelper.htmlToPlainText(it) }
                 .trim()
             cleaned.isNotBlank()
         }.orEmpty()
@@ -194,6 +195,7 @@ class GuerrillaMailClient(
             EmailContentHelper.htmlToPlainText(rawBody)
                 .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
                 .trim()
+                .ifBlank { rawBody.replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "").trim() }
         } else {
             rawBody.trim()
         }
@@ -456,8 +458,8 @@ class MaildropClient(
             .trim()
     }
 
-    private fun extractPlainBodyFromRawEmail(raw: String): String {
-        if (raw.isBlank()) return ""
+    private fun extractPlainBodyFromRawEmail(raw: String, depth: Int = 0): String {
+        if (raw.isBlank() || depth > 5) return ""
         val normalized = raw.replace("\r\n", "\n")
         val separatorIndex = normalized.indexOf("\n\n")
         val headers = if (separatorIndex >= 0) normalized.substring(0, separatorIndex) else ""
@@ -467,7 +469,7 @@ class MaildropClient(
             normalized
         }
 
-        // Handle multipart MIME emails (e.g. Gmail / Outlook)
+        // Handle multipart MIME emails including nested Gmail/Outlook multipart/mixed -> multipart/alternative
         val boundaryMatch = Regex("""boundary\s*=\s*"?([^"\s;]+)"?""", RegexOption.IGNORE_CASE)
             .find(headers)
         if (boundaryMatch != null) {
@@ -481,13 +483,18 @@ class MaildropClient(
                 if (partSep < 0) continue
                 val partHeaders = trimmedPart.substring(0, partSep)
                 val partBody = trimmedPart.substring(partSep + 2).trim()
-                val decoded = decodeTransferEncoding(partBody, partHeaders)
-                if (partHeaders.contains("text/plain", ignoreCase = true)) {
-                    val clean = cleanHtmlToText(decoded)
-                    if (clean.isNotBlank()) return clean
-                } else if (partHeaders.contains("text/html", ignoreCase = true) && htmlCandidate.isBlank()) {
-                    val clean = cleanHtmlToText(decoded)
-                    if (clean.isNotBlank()) htmlCandidate = clean
+                if (partHeaders.contains("multipart/", ignoreCase = true)) {
+                    val nested = extractPlainBodyFromRawEmail(trimmedPart, depth + 1)
+                    if (nested.isNotBlank()) return nested
+                } else {
+                    val decoded = decodeTransferEncoding(partBody, partHeaders)
+                    if (partHeaders.contains("text/plain", ignoreCase = true)) {
+                        val clean = cleanHtmlToText(decoded)
+                        if (clean.isNotBlank()) return clean
+                    } else if (partHeaders.contains("text/html", ignoreCase = true) && htmlCandidate.isBlank()) {
+                        val clean = cleanHtmlToText(decoded)
+                        if (clean.isNotBlank()) htmlCandidate = clean
+                    }
                 }
             }
             if (htmlCandidate.isNotBlank()) return htmlCandidate
@@ -497,10 +504,21 @@ class MaildropClient(
     }
 
     private fun decodeTransferEncoding(body: String, headers: String): String {
-        if (headers.contains("quoted-printable", ignoreCase = true)) {
-            return decodeQuotedPrintable(body)
+        return when {
+            headers.contains("quoted-printable", ignoreCase = true) -> decodeQuotedPrintable(body)
+            headers.contains("base64", ignoreCase = true) -> decodeBase64(body)
+            else -> body
         }
-        return body
+    }
+
+    private fun decodeBase64(input: String): String {
+        return try {
+            val cleaned = input.replace(Regex("\\s+"), "")
+            val decoded = android.util.Base64.decode(cleaned, android.util.Base64.DEFAULT)
+            String(decoded, Charsets.UTF_8)
+        } catch (_: Exception) {
+            input
+        }
     }
 
     private fun decodeQuotedPrintable(input: String): String {

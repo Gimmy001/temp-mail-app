@@ -501,6 +501,7 @@ class TempMailRepository(
             ?: EmailContentHelper.htmlToPlainText(combinedHtml)
                 .replace(emptyPreRegex, "")
                 .trim()
+                .ifBlank { combinedHtml }
         return MessageDetail(
             id = id,
             from = from.toDomain(),
