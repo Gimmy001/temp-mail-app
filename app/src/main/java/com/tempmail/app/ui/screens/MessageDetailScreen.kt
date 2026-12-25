@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.core.text.HtmlCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tempmail.app.model.MessageAttachment
 import com.tempmail.app.model.MessageDetail
@@ -344,9 +345,20 @@ fun MessageDetailScreen(
                                         isDarkTheme = isDarkTheme,
                                     )
                                 } else {
+                                    val readablePlainText = remember(message.textBody, message.htmlBody) {
+                                        val source = message.textBody.ifBlank { message.htmlBody }
+                                        if (source.contains("<") && source.contains(">")) {
+                                            HtmlCompat.fromHtml(source, HtmlCompat.FROM_HTML_MODE_LEGACY)
+                                                .toString()
+                                                .trim()
+                                                .ifBlank { source.trim() }
+                                        } else {
+                                            source.trim()
+                                        }
+                                    }
                                     SelectionContainer {
                                         Text(
-                                            text = message.textBody.ifBlank { "(This message has no readable content.)" },
+                                            text = readablePlainText.ifBlank { "(This message has no readable content.)" },
                                             style = MaterialTheme.typography.bodyLarge,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier

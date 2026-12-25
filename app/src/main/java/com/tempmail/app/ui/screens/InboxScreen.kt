@@ -220,27 +220,20 @@ fun InboxScreen(
                         mood = uiState.ghostMood,
                         moodTrigger = uiState.ghostMoodTrigger,
                     )
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "GHOST ",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.8.sp,
-                                color = glass.accentPink,
-                            )
-                            Text(
-                                text = "MAIL",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.8.sp,
-                                color = glass.accentLavender,
-                            )
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Zero-Trace Glass Inbox",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "GHOST ",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp,
+                            color = glass.accentPink,
+                        )
+                        Text(
+                            text = "MAIL",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp,
+                            color = glass.accentLavender,
                         )
                     }
                 }
@@ -1164,7 +1157,7 @@ private fun SettingsTabContent(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Poll every 15s for instant OTP codes",
+                                text = "Poll every 5s for instant OTP codes",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

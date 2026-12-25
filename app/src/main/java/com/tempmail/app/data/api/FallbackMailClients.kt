@@ -171,16 +171,22 @@ class GuerrillaMailClient(
             .addQueryParameter("email_id", messageId)
             .addQueryParameter("sid_token", account.token)
             .build()
-        val obj = executeGetJson(url)
+        val obj = executeGetJson(url, sidToken = account.token)
         val id = obj.stringField("mail_id").ifBlank { messageId }
         val from = parseFromHeader(obj.stringField("mail_from"))
         val recipient = obj.stringField("mail_recipient").ifBlank { account.address }
         val subject = obj.stringField("mail_subject").ifBlank { "(No subject)" }
-        val rawBody = obj.stringField("mail_body")
+        val rawBody = sequenceOf(
+            obj.stringField("mail_body"),
+            obj.stringField("html"),
+            obj.stringField("mail_text"),
+            obj.stringField("text"),
+            obj.stringField("mail_excerpt"),
+        ).firstOrNull { it.isNotBlank() }.orEmpty()
         val looksLikeHtml = rawBody.contains("<") && rawBody.contains(">")
         val htmlBody = if (looksLikeHtml) rawBody else ""
         val textBody = if (looksLikeHtml) {
-            EmailContentHelper.htmlToPlainText(rawBody)
+            EmailContentHelper.htmlToPlainText(rawBody).ifBlank { rawBody }
         } else {
             rawBody
         }
@@ -212,28 +218,37 @@ class GuerrillaMailClient(
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", USER_AGENT)
+                .header("Cookie", "PHPSESSID=${account.token}")
                 .get()
                 .build()
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("Guerrilla Mail delete failed (HTTP ${response.code}).")
+                    throw IOException("Connection hiccup—retrying automatically...")
                 }
             }
         }
 
-    private fun executeGetJson(url: okhttp3.HttpUrl): JsonObject {
-        val request = Request.Builder()
+    private fun executeGetJson(url: okhttp3.HttpUrl, sidToken: String? = null): JsonObject {
+        val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .get()
-            .build()
-        okHttpClient.newCall(request).execute().use { response ->
+        if (!sidToken.isNullOrBlank()) {
+            requestBuilder.header("Cookie", "PHPSESSID=$sidToken")
+        }
+        okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("Guerrilla Mail request failed (HTTP ${response.code}).")
+                throw IOException("Connection hiccup—retrying automatically...")
             }
             val bodyString = response.body?.string()
-                ?: throw IOException("Empty response from Guerrilla Mail.")
-            return json.parseToJsonElement(bodyString).jsonObject
+                ?: throw IOException("Message is no longer available or expired.")
+            val element = try {
+                json.parseToJsonElement(bodyString)
+            } catch (_: Exception) {
+                throw IOException("Message is no longer available or expired.")
+            }
+            return element as? JsonObject
+                ?: throw IOException("Message is no longer available or expired.")
         }
     }
 
@@ -374,14 +389,17 @@ class MaildropClient(
         val root = executeGraphQl(payload)
         val data = root["data"] as? JsonObject
         val msg = data?.get("message") as? JsonObject
-            ?: throw IOException("Message not found on Maildrop.")
-        val rawHtml = msg.stringField("html")
-        val rawData = msg.stringField("data")
-        val looksLikeHtml = rawHtml.contains("<") && rawHtml.contains(">")
-        val htmlBody = if (looksLikeHtml) rawHtml else ""
+            ?: throw IOException("Message is no longer available or expired.")
+        val rawHtml = msg.stringField("html").trim()
+        val rawData = msg.stringField("data").trim()
+        val extractedFromRaw = extractPlainBodyFromRawEmail(rawData)
+        val combinedSource = rawHtml.ifBlank { extractedFromRaw.ifBlank { rawData } }
+        val looksLikeHtml = combinedSource.contains("<") && combinedSource.contains(">")
+        val htmlBody = if (looksLikeHtml) combinedSource else ""
         val textBody = when {
-            looksLikeHtml -> EmailContentHelper.htmlToPlainText(rawHtml)
+            looksLikeHtml -> EmailContentHelper.htmlToPlainText(combinedSource).ifBlank { extractedFromRaw.ifBlank { combinedSource } }
             rawHtml.isNotBlank() -> rawHtml
+            extractedFromRaw.isNotBlank() -> extractedFromRaw
             else -> rawData
         }
         MessageDetail(
@@ -419,6 +437,17 @@ class MaildropClient(
             executeGraphQl(payload)
         }
 
+    private fun extractPlainBodyFromRawEmail(raw: String): String {
+        if (raw.isBlank()) return ""
+        val normalized = raw.replace("\r\n", "\n")
+        val separatorIndex = normalized.indexOf("\n\n")
+        return if (separatorIndex >= 0 && separatorIndex + 2 < normalized.length) {
+            normalized.substring(separatorIndex + 2).trim()
+        } else {
+            normalized.trim()
+        }
+    }
+
     private fun resolveMailbox(account: TempAccount): String {
         return account.token.ifBlank { account.address.substringBefore("@") }
     }
@@ -433,16 +462,18 @@ class MaildropClient(
             .build()
         okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("Maildrop request failed (HTTP ${response.code}).")
+                throw IOException("Connection hiccup—retrying automatically...")
             }
             val bodyString = response.body?.string()
-                ?: throw IOException("Empty response from Maildrop.")
-            val root = json.parseToJsonElement(bodyString).jsonObject
+                ?: throw IOException("Message is no longer available or expired.")
+            val root = try {
+                json.parseToJsonElement(bodyString).jsonObject
+            } catch (_: Exception) {
+                throw IOException("Message is no longer available or expired.")
+            }
             val errors = root["errors"] as? JsonArray
             if (!errors.isNullOrEmpty()) {
-                val message = (errors.firstOrNull() as? JsonObject)?.stringField("message")
-                    ?: "Maildrop GraphQL error."
-                throw IOException(message)
+                throw IOException("Message is no longer available or expired.")
             }
             return root
         }

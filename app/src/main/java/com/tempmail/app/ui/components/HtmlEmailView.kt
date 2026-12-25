@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -30,7 +31,11 @@ fun HtmlEmailView(
         modifier = modifier.fillMaxSize(),
         factory = { context ->
             WebView(context).apply {
-                setBackgroundColor(if (isDarkTheme) Color.parseColor("#14181F") else Color.WHITE)
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setBackgroundColor(if (isDarkTheme) Color.parseColor("#241029") else Color.WHITE)
                 settings.apply {
                     javaScriptEnabled = false
                     allowFileAccess = false
@@ -38,11 +43,12 @@ fun HtmlEmailView(
                     domStorageEnabled = false
                     loadsImagesAutomatically = true
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
+                    useWideViewPort = false
+                    loadWithOverviewMode = false
                     builtInZoomControls = true
                     displayZoomControls = false
                     setSupportZoom(true)
+                    defaultTextEncodingName = "UTF-8"
                 }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
@@ -75,10 +81,10 @@ fun HtmlEmailView(
             }
         },
         update = { webView ->
-            webView.setBackgroundColor(if (isDarkTheme) Color.parseColor("#14181F") else Color.WHITE)
+            webView.setBackgroundColor(if (isDarkTheme) Color.parseColor("#241029") else Color.WHITE)
             if (webView.tag != wrappedHtml) {
                 webView.tag = wrappedHtml
-                webView.loadDataWithBaseURL(null, wrappedHtml, "text/html", "UTF-8", null)
+                webView.loadDataWithBaseURL("about:blank", wrappedHtml, "text/html; charset=utf-8", "UTF-8", null)
             }
         },
     )

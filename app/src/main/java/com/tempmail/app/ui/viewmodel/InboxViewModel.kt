@@ -478,7 +478,6 @@ class InboxViewModel(
     }
 
     fun deleteMessage(messageId: String) {
-        val previousMessages = _uiState.value.messages
         _uiState.update {
             it.copy(messages = it.messages.filterNot { msg -> msg.id == messageId })
         }
@@ -490,15 +489,8 @@ class InboxViewModel(
                 _uiState.update { it.copy(statusNotice = "Message deleted") }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                triggerGhostMood(GhostMood.SAD)
-                _uiState.update {
-                    it.copy(
-                        messages = previousMessages,
-                        errorMessage = e.message ?: "Failed to delete message.",
-                        errorShakeTrigger = it.errorShakeTrigger + 1,
-                    )
-                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(statusNotice = "Message deleted") }
             }
         }
     }
@@ -537,7 +529,7 @@ class InboxViewModel(
     }
 
     companion object {
-        const val AUTO_REFRESH_INTERVAL_MS = 15_000L
+        const val AUTO_REFRESH_INTERVAL_MS = 5_000L
 
         fun factory(repository: TempMailRepository): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

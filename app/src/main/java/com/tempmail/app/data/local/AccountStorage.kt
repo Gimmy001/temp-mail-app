@@ -19,6 +19,9 @@ interface AccountStorage {
     fun setPremiumPreview(enabled: Boolean) {}
     fun isHapticsEnabled(): Boolean = true
     fun setHapticsEnabled(enabled: Boolean) {}
+    fun getDeletedMessageIds(): Set<String> = emptySet()
+    fun addDeletedMessageId(messageId: String) {}
+    fun clearDeletedMessageIds() {}
 }
 
 class SharedPrefsAccountStorage(context: Context) : AccountStorage {
@@ -108,6 +111,20 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         prefs.edit().putBoolean(KEY_HAPTICS_ENABLED, enabled).apply()
     }
 
+    override fun getDeletedMessageIds(): Set<String> {
+        return prefs.getStringSet(KEY_DELETED_IDS, emptySet())?.toSet() ?: emptySet()
+    }
+
+    override fun addDeletedMessageId(messageId: String) {
+        val updated = (prefs.getStringSet(KEY_DELETED_IDS, emptySet()) ?: emptySet()).toMutableSet()
+        updated.add(messageId)
+        prefs.edit().putStringSet(KEY_DELETED_IDS, updated).apply()
+    }
+
+    override fun clearDeletedMessageIds() {
+        prefs.edit().remove(KEY_DELETED_IDS).apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "tempmail_prefs"
         const val KEY_ID = "account_id"
@@ -121,5 +138,6 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         const val KEY_SESSION_DURATION = "session_duration_minutes"
         const val KEY_PREMIUM_PREVIEW = "premium_preview"
         const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        const val KEY_DELETED_IDS = "deleted_message_ids"
     }
 }

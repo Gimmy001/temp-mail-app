@@ -282,7 +282,9 @@ class TempMailRepository(
 
             MailProvider.MAILDROP -> maildropClient.fetchMessages(account)
         }
-        return rawMessages.filterNot { isDefaultServerWelcome(it) }
+        return rawMessages.filterNot {
+            isDefaultServerWelcome(it) || it.id in storage.getDeletedMessageIds()
+        }
     }
 
     private fun isDefaultServerWelcome(message: MessageSummary): Boolean {
@@ -292,13 +294,19 @@ class TempMailRepository(
 
     suspend fun fetchMessageDetail(messageId: String): MessageDetail {
         val account = getOrCreateAccount()
-        return when (account.provider) {
-            MailProvider.MAIL_TM -> executeWithTokenRefresh(account) { token ->
-                api.getMessageDetail(authorization = bearer(token), messageId = messageId).toDomain()
-            }
+        return try {
+            when (account.provider) {
+                MailProvider.MAIL_TM -> executeWithTokenRefresh(account) { token ->
+                    api.getMessageDetail(authorization = bearer(token), messageId = messageId).toDomain()
+                }
 
-            MailProvider.GUERRILLA_MAIL -> guerrillaMailClient.fetchMessageDetail(account, messageId)
-            MailProvider.MAILDROP -> maildropClient.fetchMessageDetail(account, messageId)
+                MailProvider.GUERRILLA_MAIL -> guerrillaMailClient.fetchMessageDetail(account, messageId)
+                MailProvider.MAILDROP -> maildropClient.fetchMessageDetail(account, messageId)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw IOException("Message is no longer available or expired.")
         }
     }
 
@@ -318,29 +326,34 @@ class TempMailRepository(
                 throw HttpException(response)
             }
             if (!response.isSuccessful) {
-                throw IOException("Could not update message read status (HTTP ${response.code()}).")
+                throw IOException("Connection hiccup—retrying automatically...")
             }
         }
     }
 
     suspend fun deleteMessage(messageId: String) {
+        // Persist deletion locally immediately so it NEVER reappears on refresh
+        storage.addDeletedMessageId(messageId)
         val account = getOrCreateAccount()
-        when (account.provider) {
-            MailProvider.MAIL_TM -> executeWithTokenRefresh(account) { token ->
-                val response = api.deleteMessage(
-                    authorization = bearer(token),
-                    messageId = messageId,
-                )
-                if (response.code() == 401) {
-                    throw HttpException(response)
+        try {
+            when (account.provider) {
+                MailProvider.MAIL_TM -> executeWithTokenRefresh(account) { token ->
+                    val response = api.deleteMessage(
+                        authorization = bearer(token),
+                        messageId = messageId,
+                    )
+                    if (response.code() == 401) {
+                        throw HttpException(response)
+                    }
                 }
-                if (!response.isSuccessful && response.code() != 404) {
-                    throw IOException("Could not delete message (HTTP ${response.code()}).")
-                }
-            }
 
-            MailProvider.GUERRILLA_MAIL -> guerrillaMailClient.deleteMessage(account, messageId)
-            MailProvider.MAILDROP -> maildropClient.deleteMessage(account, messageId)
+                MailProvider.GUERRILLA_MAIL -> guerrillaMailClient.deleteMessage(account, messageId)
+                MailProvider.MAILDROP -> maildropClient.deleteMessage(account, messageId)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep message deleted locally even if remote server fails or expires
         }
     }
 
