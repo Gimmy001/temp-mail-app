@@ -1,0 +1,73 @@
+name: Publish Ghost Mail Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests and build APK
+        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Prepare versioned APK
+        id: prep
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          APK_NAME="GhostMail-${TAG}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep.outputs.tag }}
+          name: Ghost Mail ${{ steps.prep.outputs.tag }}
+          generate_release_notes: true
+          make_latest: "true"
+          body: |
+            ## Ghost Mail ${{ steps.prep.outputs.tag }} 👻
+
+            Private, zero-trace disposable email app with iOS-style Glassmorphism UI built with Jetpack Compose.
+
+            ### Highlights
+            - **Multi-Provider Reliability:** Maildrop (`@maildrop.cc`), temp-mail.io (7 domains), tempmail.plus (9 domains), and mail.tm fallback.
+            - **4-Tab Glass Navigation:** `Home` | `Inbox` | `History` | `Pro & Set`.
+            - **30-Minute History Tab:** Auto-saves previous addresses, emails & OTPs for 30 minutes with editable **Website/App Tags** (e.g. Discord, Steam) and one-tap **Restore**.
+            - **Auto-OTP Detection & Background Alerts:** Detects 4–8 digit OTP codes and posts Android notifications with a direct **`Copy OTP`** button.
+            - **Clickable Verification Links:** All URLs are clickable plus a highlighted **`Verify`** button when a confirmation link is detected.
+            - **Attachments Support:** Parses and opens email attachments across all supported providers.
+            - **Switch Domain & Timer Controls:** Swap domain while keeping your username, tap the timer pill to **Pause/Resume**, or tap **`+10m`** to extend for free.
+
+            ### Install
+            Download **`${{ steps.prep.outputs.apk_name }}`** below and install on Android 7.0+.
+          files: ${{ steps.prep.outputs.apk_name }}
