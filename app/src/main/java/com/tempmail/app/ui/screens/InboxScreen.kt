@@ -33,19 +33,29 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.MarkEmailRead
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WorkspacePremium
@@ -127,25 +137,49 @@ fun InboxScreen(
     val glass = LocalGhostGlass.current
     val clipboardManager = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var selectedTab by rememberSaveable { mutableStateOf(GhostTab.HOME) }
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var showQrDialog by rememberSaveable { mutableStateOf(false) }
+    var showActiveTagDialog by rememberSaveable { mutableStateOf(false) }
 
-    DisposableEffect(lifecycleOwner) {
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
+    LaunchedEffect(uiState.notificationsEnabled) {
+        if (uiState.notificationsEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            GhostNotificationHelper.ensureChannel(context)
+        }
+    }
+
+    LaunchedEffect(uiState.pendingNotificationMessage) {
+        val incoming = uiState.pendingNotificationMessage ?: return@LaunchedEffect
+        GhostNotificationHelper.showNewMailNotification(context, incoming)
+        viewModel.consumePendingNotification()
+    }
+
+    DisposableEffect(lifecycleOwner, uiState.notificationsEnabled) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> viewModel.startAutoRefresh()
-                Lifecycle.Event.ON_PAUSE -> viewModel.stopAutoRefresh()
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (!uiState.notificationsEnabled) {
+                        viewModel.stopAutoRefresh()
+                    }
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.stopAutoRefresh()
+            if (!uiState.notificationsEnabled) {
+                viewModel.stopAutoRefresh()
+            }
         }
     }
 
