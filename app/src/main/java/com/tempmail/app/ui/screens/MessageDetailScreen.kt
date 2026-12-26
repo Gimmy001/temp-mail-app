@@ -30,8 +30,10 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.MarkEmailUnread
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,9 +65,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -266,6 +274,39 @@ fun MessageDetailScreen(
                         val otpCode = remember(message.subject, readableBody) {
                             OtpExtractor.extractOtp(message.subject, readableBody)
                         }
+                        val verifyLink = remember(readableBody, message.htmlBody) {
+                            OtpExtractor.extractVerificationLink(readableBody, message.htmlBody)
+                        }
+                        val uriHandler = LocalUriHandler.current
+                        val linkifiedBody = remember(readableBody, glass.accentPink) {
+                            val display = readableBody.ifBlank { "(This message has no readable content.)" }
+                            val urls = OtpExtractor.extractUrls(display)
+                            buildAnnotatedString {
+                                append(display)
+                                urls.forEach { url ->
+                                    var searchFrom = 0
+                                    while (true) {
+                                        val start = display.indexOf(url, searchFrom)
+                                        if (start < 0) break
+                                        addLink(
+                                            url = LinkAnnotation.Url(
+                                                url = url,
+                                                styles = TextLinkStyles(
+                                                    style = SpanStyle(
+                                                        color = glass.accentPink,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        textDecoration = TextDecoration.Underline,
+                                                    ),
+                                                ),
+                                            ),
+                                            start = start,
+                                            end = start + url.length,
+                                        )
+                                        searchFrom = start + url.length
+                                    }
+                                }
+                            }
+                        }
 
                         Column(
                             modifier = Modifier
@@ -333,7 +374,70 @@ fun MessageDetailScreen(
                                                 modifier = Modifier.size(15.dp),
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Copy OTP: $otpCode", fontWeight = FontWeight.Bold)
+                                            Text("Copy OTP: $otpCode", fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Verification Link Quick Action Pill
+                            if (verifyLink != null) {
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(18.dp),
+                                    strong = true,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Link,
+                                            contentDescription = null,
+                                            tint = glass.accentLavender,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "LINK DETECTED",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = glass.accentLavender,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Text(
+                                                text = verifyLink,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                runCatching { uriHandler.openUri(verifyLink) }
+                                                    .onFailure {
+                                                        coroutineScope.launch {
+                                                            snackbarHostState.showSnackbar("Unable to open link")
+                                                        }
+                                                    }
+                                            },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = glass.accentLavender,
+                                                contentColor = Color.White,
+                                            ),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.OpenInBrowser,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text("Verify", fontWeight = FontWeight.Bold, maxLines = 1)
                                         }
                                     }
                                 }
@@ -355,7 +459,7 @@ fun MessageDetailScreen(
                             ) {
                                 SelectionContainer {
                                     Text(
-                                        text = readableBody.ifBlank { "(This message has no readable content.)" },
+                                        text = linkifiedBody,
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier

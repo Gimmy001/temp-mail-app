@@ -276,6 +276,7 @@ fun DayNightPillToggle(
 enum class GhostTab(val label: String) {
     HOME("Home"),
     INBOX("Inbox"),
+    HISTORY("History"),
     SETTINGS("Settings & Pro"),
 }
 
@@ -283,6 +284,7 @@ enum class GhostTab(val label: String) {
 fun GlassBottomNavBar(
     selectedTab: GhostTab,
     unreadCount: Int,
+    historyCount: Int = 0,
     onSelectTab: (GhostTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -340,6 +342,7 @@ fun GlassBottomNavBar(
                     val icon = when (tab) {
                         GhostTab.HOME -> if (isSelected) Icons.Rounded.Home else Icons.Outlined.Home
                         GhostTab.INBOX -> if (isSelected) Icons.Rounded.Inbox else Icons.Outlined.Inbox
+                        GhostTab.HISTORY -> if (isSelected) Icons.Rounded.History else Icons.Outlined.History
                         GhostTab.SETTINGS -> if (isSelected) Icons.Rounded.Settings else Icons.Outlined.Settings
                     }
 
@@ -386,6 +389,14 @@ fun GlassBottomNavBar(
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
+                                } else if (tab == GhostTab.HISTORY && historyCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = 6.dp, y = (-2).dp)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(glass.accentLavender),
+                                    )
                                 }
                             }
                             Spacer(modifier = Modifier.height(1.dp))

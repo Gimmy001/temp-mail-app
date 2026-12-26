@@ -250,10 +250,54 @@ fun CreateAddressDialog(
                             ExposedDropdownMenu(
                                 expanded = domainMenuExpanded,
                                 onDismissRequest = { domainMenuExpanded = false },
+                                shape = RoundedCornerShape(18.dp),
+                                containerColor = if (glass.isDark) Color(0xF5301738) else Color(0xFAFFF5FA),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(
+                                            glass.glassHighlight,
+                                            glass.accentPink.copy(alpha = 0.45f),
+                                        ),
+                                    ),
+                                ),
                             ) {
-                                domains.forEach { domain ->
+                                domains.forEachIndexed { idx, domain ->
+                                    val badge = when {
+                                        idx == 0 -> "Fast"
+                                        domain.domain.endsWith(".in") || domain.domain.endsWith(".info") || domain.domain.endsWith(".pink") -> "Alt"
+                                        else -> null
+                                    }
                                     DropdownMenuItem(
-                                        text = { Text("@${domain.domain}") },
+                                        text = {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = "@${domain.domain}",
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                if (badge != null) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(50),
+                                                        color = if (badge == "Fast") {
+                                                            glass.accentPink.copy(alpha = 0.22f)
+                                                        } else {
+                                                            glass.accentLavender.copy(alpha = 0.22f)
+                                                        },
+                                                    ) {
+                                                        Text(
+                                                            text = badge,
+                                                            color = if (badge == "Fast") glass.accentPink else glass.accentLavender,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
                                         onClick = {
                                             selectedDomain = domain.domain
                                             domainMenuExpanded = false

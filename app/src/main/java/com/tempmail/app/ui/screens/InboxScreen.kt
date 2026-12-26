@@ -81,7 +81,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.tempmail.app.util.GhostNotificationHelper
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -244,6 +246,30 @@ fun InboxScreen(
                 )
             }
 
+            // Non-overlapping Toast Drop banner placed cleanly between header and tab content
+            val toastMsg = uiState.newEmailToast
+            val toastOtp = remember(toastMsg?.id, toastMsg?.subject, toastMsg?.intro) {
+                toastMsg?.let { OtpExtractor.extractOtp(it.subject, it.intro) }
+            }
+            ToastDropBanner(
+                visible = toastMsg != null,
+                senderName = toastMsg?.from?.displayName.orEmpty(),
+                subject = toastMsg?.subject.orEmpty(),
+                otpCode = toastOtp,
+                onOpen = {
+                    toastMsg?.let { msg ->
+                        viewModel.dismissNewEmailToast()
+                        viewModel.markMessageLocallySeen(msg.id)
+                        onOpenMessage(msg.id)
+                    }
+                },
+                onCopyOtp = { otp ->
+                    copyText(otp, true)
+                    viewModel.dismissNewEmailToast()
+                },
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+
             // Tab Content
             Box(
                 modifier = Modifier
@@ -270,13 +296,25 @@ fun InboxScreen(
                                 performHaptic()
                                 viewModel.generateRandomAddress()
                             },
+                            onSwitchDomain = {
+                                performHaptic()
+                                viewModel.switchDomainKeepUsername()
+                            },
                             onRefresh = {
                                 performHaptic()
                                 viewModel.refreshInbox(silent = false)
                             },
-                            onExtendSession = { minutes ->
+                            onExtendBy10Min = {
                                 performHaptic()
-                                viewModel.extendSession(minutes)
+                                viewModel.extendSessionBy(10)
+                            },
+                            onToggleTimerPause = {
+                                performHaptic()
+                                viewModel.toggleTimerPause()
+                            },
+                            onEditActiveTag = {
+                                performHaptic()
+                                showActiveTagDialog = true
                             },
                             onDismissError = { viewModel.clearError() },
                         )
@@ -304,6 +342,33 @@ fun InboxScreen(
                             onRetry = { viewModel.initializeInbox() },
                         )
 
+                        GhostTab.HISTORY -> HistoryTabContent(
+                            entries = uiState.addressHistory,
+                            onRestore = { entry ->
+                                performHaptic()
+                                viewModel.restoreFromHistory(entry)
+                                selectedTab = GhostTab.INBOX
+                            },
+                            onCopyAddress = { addr ->
+                                performHaptic()
+                                clipboardManager.setText(AnnotatedString(addr))
+                                viewModel.notifyEmailCopied()
+                            },
+                            onCopyOtp = { otp -> copyText(otp, true) },
+                            onUpdateTag = { addr, tag ->
+                                performHaptic()
+                                viewModel.updateHistoryTag(addr, tag)
+                            },
+                            onDeleteEntry = { addr ->
+                                performHaptic()
+                                viewModel.deleteHistoryEntry(addr)
+                            },
+                            onClearAll = {
+                                performHaptic()
+                                viewModel.clearAllHistory()
+                            },
+                        )
+
                         GhostTab.SETTINGS -> SettingsTabContent(
                             uiState = uiState,
                             isDarkTheme = isDarkTheme,
@@ -311,6 +376,13 @@ fun InboxScreen(
                             onToggleAutoRefresh = {
                                 performHaptic()
                                 viewModel.toggleAutoRefresh()
+                            },
+                            onToggleNotifications = {
+                                performHaptic()
+                                if (!uiState.notificationsEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                viewModel.toggleNotifications()
                             },
                             onToggleHaptics = {
                                 viewModel.toggleHaptics()
@@ -344,7 +416,7 @@ fun InboxScreen(
                 )
             }
 
-            // Clean Borderless Bottom Nav Bar
+            // Clean Borderless 4-Tab Bottom Nav Bar (Home | Inbox | History | Pro & Set)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -353,37 +425,11 @@ fun InboxScreen(
                 GlassBottomNavBar(
                     selectedTab = selectedTab,
                     unreadCount = uiState.unreadCount,
+                    historyCount = uiState.addressHistory.size,
                     onSelectTab = { selectedTab = it },
                 )
             }
         }
-
-        // Top animated Toast Drop notification banner when a new email arrives
-        val toastMsg = uiState.newEmailToast
-        val toastOtp = remember(toastMsg?.id, toastMsg?.subject, toastMsg?.intro) {
-            toastMsg?.let { OtpExtractor.extractOtp(it.subject, it.intro) }
-        }
-        ToastDropBanner(
-            visible = toastMsg != null,
-            senderName = toastMsg?.from?.displayName.orEmpty(),
-            subject = toastMsg?.subject.orEmpty(),
-            otpCode = toastOtp,
-            onOpen = {
-                toastMsg?.let { msg ->
-                    viewModel.dismissNewEmailToast()
-                    viewModel.markMessageLocallySeen(msg.id)
-                    onOpenMessage(msg.id)
-                }
-            },
-            onCopyOtp = { otp ->
-                copyText(otp, true)
-                viewModel.dismissNewEmailToast()
-            },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 64.dp),
-        )
 
         // Single Unified Envelope-Pop Splash Animation (~1.3s)
         if (showSplash) {
@@ -391,6 +437,18 @@ fun InboxScreen(
                 onFinished = { showSplash = false },
             )
         }
+    }
+
+    if (showActiveTagDialog) {
+        SiteTagDialog(
+            title = "Tag This Email Address",
+            initialTag = uiState.activeTag,
+            onSave = { tag ->
+                viewModel.updateActiveTag(tag)
+                showActiveTagDialog = false
+            },
+            onDismiss = { showActiveTagDialog = false },
+        )
     }
 
     if (showQrDialog && !uiState.account?.address.isNullOrBlank()) {
@@ -421,8 +479,11 @@ private fun HomeTabContent(
     onCopyOtp: (String) -> Unit,
     onOpenCreateDialog: () -> Unit,
     onShuffleAddress: () -> Unit,
+    onSwitchDomain: () -> Unit,
     onRefresh: () -> Unit,
-    onExtendSession: (Int) -> Unit,
+    onExtendBy10Min: () -> Unit,
+    onToggleTimerPause: () -> Unit,
+    onEditActiveTag: () -> Unit,
     onDismissError: () -> Unit,
 ) {
     val glass = LocalGhostGlass.current
@@ -433,7 +494,7 @@ private fun HomeTabContent(
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Error banner with horizontal shake
         AnimatedVisibility(visible = !uiState.errorMessage.isNullOrBlank()) {
@@ -469,7 +530,7 @@ private fun HomeTabContent(
             }
         }
 
-        // Hero Email Glass Card — OTP Lock timer pill in TOP-RIGHT corner, no "30m Pro" pill
+        // Hero Email Glass Card — OTP Lock timer pill in TOP-RIGHT corner (tap to pause/resume)
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
@@ -478,46 +539,84 @@ private fun HomeTabContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "YOUR DISPOSABLE ADDRESS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        letterSpacing = 0.8.sp,
-                    )
-
-                    // Live auto-resetting countdown timer pill pinned to TOP-RIGHT
+                    // Active Website/App Tag pill
                     Surface(
                         shape = CircleShape,
-                        color = glass.otpContainer,
+                        color = if (uiState.activeTag.isNotBlank()) {
+                            glass.accentPink.copy(alpha = 0.2f)
+                        } else {
+                            glass.glassPill
+                        },
                         border = BorderStroke(
                             width = 0.8.dp,
-                            color = glass.accentPink.copy(alpha = 0.45f),
+                            color = glass.accentLavender.copy(alpha = 0.4f),
                         ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onEditActiveTag() },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.activeTag.isNotBlank()) Icons.Rounded.Label else Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = if (uiState.activeTag.isNotBlank()) glass.accentPink else glass.accentLavender,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = uiState.activeTag.ifBlank { "Tag site" },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (uiState.activeTag.isNotBlank()) glass.accentPink else glass.accentLavender,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    // Live auto-resetting countdown timer pill pinned to TOP-RIGHT (tap to Pause/Resume)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (uiState.isTimerPaused) glass.accentLavender.copy(alpha = 0.22f) else glass.otpContainer,
+                        border = BorderStroke(
+                            width = 0.8.dp,
+                            color = (if (uiState.isTimerPaused) glass.accentLavender else glass.accentPink).copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onToggleTimerPause() },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LockClock,
-                                contentDescription = null,
-                                tint = glass.otpContent,
-                                modifier = Modifier.size(14.dp),
+                                imageVector = if (uiState.isTimerPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = if (uiState.isTimerPaused) "Resume timer" else "Pause timer",
+                                tint = if (uiState.isTimerPaused) glass.accentLavender else glass.otpContent,
+                                modifier = Modifier.size(13.dp),
                             )
                             Text(
-                                text = "OTP Lock • ${OtpExtractor.formatCountdown(uiState.remainingSessionSeconds)}",
+                                text = if (uiState.isTimerPaused) {
+                                    "Paused • ${OtpExtractor.formatCountdown(uiState.remainingSessionSeconds)}"
+                                } else {
+                                    "OTP Lock • ${OtpExtractor.formatCountdown(uiState.remainingSessionSeconds)}"
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = glass.otpContent,
+                                color = if (uiState.isTimerPaused) glass.accentLavender else glass.otpContent,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -543,7 +642,7 @@ private fun HomeTabContent(
                 } else {
                     Text(
                         text = uiState.account?.address ?: "Tap New to create",
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
@@ -552,45 +651,61 @@ private fun HomeTabContent(
                     )
                 }
 
-                // Primary Actions Row
+                // Primary Actions Row — single-line crisp Copy Email button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Button(
                         onClick = onCopyAddress,
                         enabled = uiState.account != null,
                         shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = glass.accentPink,
                             contentColor = Color.White,
                         ),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.22f),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copy Email", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Copy Email",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
 
                     OutlinedButton(
                         onClick = onOpenCreateDialog,
                         enabled = !uiState.isCreatingAccount,
                         shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         border = BorderStroke(1.dp, glass.accentLavender.copy(alpha = 0.55f)),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(0.95f),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(16.dp),
                             tint = glass.accentLavender,
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Custom", fontWeight = FontWeight.Bold, color = glass.accentLavender)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Custom",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = glass.accentLavender,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
 
                     IconButton(
@@ -617,7 +732,7 @@ private fun HomeTabContent(
                     }
                 }
 
-                // Session persistence note
+                // Session persistence note + Free +10m Extend button
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -629,18 +744,28 @@ private fun HomeTabContent(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Auto-rotates cleanly when timer reaches 00:00",
+                        text = if (uiState.isTimerPaused) "Timer paused · OTP won't auto-rotate" else "Saves to History for 30m on rotate",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "Extend",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = glass.accentPink,
-                        modifier = Modifier.clickable { onExtendSession(uiState.sessionDurationMinutes) },
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = glass.accentPink.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onExtendBy10Min() },
+                    ) {
+                        Text(
+                            text = "+10m",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = glass.accentPink,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
         }
@@ -718,27 +843,27 @@ private fun HomeTabContent(
         // Centered Translucent Glass Welcome Showcase with Looping Namaste Ghost
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             strong = true,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                GhostNamasteMascot(size = 96.dp)
+                GhostNamasteMascot(size = 82.dp)
                 Text(
                     text = "WELCOME TO GHOST MAIL",
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.2.sp,
                     color = glass.accentPink,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Your private zero-trace inbox is ready. Tap Shuffle below anytime for a fresh address and domain.",
+                    text = "Your private zero-trace inbox is ready. Shuffle or switch domain anytime — previous emails stay saved in History for 30m.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -746,57 +871,98 @@ private fun HomeTabContent(
             }
         }
 
-        // Dedicated Well-Spaced Highlighted Frosted-Glass "Shuffle Address" Button
-        GlassCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .clickable(enabled = !uiState.isCreatingAccount) { onShuffleAddress() },
-            shape = CircleShape,
-            strong = true,
+        // Dedicated Shuffle Address & Switch Domain Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
+            GlassCard(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                glass.accentPink.copy(alpha = if (glass.isDark) 0.32f else 0.18f),
-                                glass.accentLavender.copy(alpha = if (glass.isDark) 0.32f else 0.18f),
+                    .weight(1.15f)
+                    .height(50.dp)
+                    .clickable(enabled = !uiState.isCreatingAccount) { onShuffleAddress() },
+                shape = CircleShape,
+                strong = true,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    glass.accentPink.copy(alpha = if (glass.isDark) 0.32f else 0.18f),
+                                    glass.accentLavender.copy(alpha = if (glass.isDark) 0.28f else 0.15f),
+                                ),
                             ),
                         ),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    if (uiState.isCreatingAccount) {
-                        CircularProgressIndicator(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        if (uiState.isCreatingAccount) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = glass.accentPink,
+                            )
+                            Text(
+                                text = "Shuffling...",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = null,
+                                tint = glass.accentPink,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Shuffle Address",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+
+            GlassCard(
+                modifier = Modifier
+                    .weight(0.95f)
+                    .height(50.dp)
+                    .clickable(enabled = !uiState.isCreatingAccount) { onSwitchDomain() },
+                shape = CircleShape,
+                strong = true,
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = null,
+                            tint = glass.accentLavender,
                             modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = glass.accentPink,
                         )
                         Text(
-                            text = "Shuffling Address...",
-                            style = MaterialTheme.typography.titleSmall,
+                            text = "Switch Domain",
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = null,
-                            tint = glass.accentPink,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = "Shuffle Address",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.4.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -806,7 +972,7 @@ private fun HomeTabContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 6.dp),
+                .padding(top = 4.dp, bottom = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
             FloatingBrandBadge(
@@ -999,6 +1165,7 @@ private fun SettingsTabContent(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onToggleAutoRefresh: () -> Unit,
+    onToggleNotifications: () -> Unit,
     onToggleHaptics: () -> Unit,
     onSetPremiumPreview: (Boolean) -> Unit,
     onOpenCreateDialog: () -> Unit,

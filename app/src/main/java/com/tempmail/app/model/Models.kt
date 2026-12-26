@@ -75,3 +75,27 @@ data class MessageDetail(
     val hasHtml: Boolean
         get() = htmlBody.isNotBlank()
 }
+
+data class SavedHistoryMessage(
+    val id: String,
+    val fromName: String,
+    val fromAddress: String,
+    val subject: String,
+    val preview: String,
+    val otpCode: String? = null,
+    val createdAt: String = "",
+)
+
+data class AddressHistoryEntry(
+    val address: String,
+    val provider: MailProvider,
+    val accountId: String,
+    val password: String,
+    val token: String,
+    val createdAt: String = "",
+    val savedAtMillis: Long,
+    val expiresAtMillis: Long,
+    val tag: String = "",
+    val messages: List<SavedHistoryMessage> = emptyList(),
+)
+

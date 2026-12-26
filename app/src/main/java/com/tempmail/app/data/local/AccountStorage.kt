@@ -22,6 +22,12 @@ interface AccountStorage {
     fun getDeletedMessageIds(): Set<String> = emptySet()
     fun addDeletedMessageId(messageId: String) {}
     fun clearDeletedMessageIds() {}
+    fun isNotificationsEnabled(): Boolean = true
+    fun setNotificationsEnabled(enabled: Boolean) {}
+    fun getActiveTag(): String = ""
+    fun setActiveTag(tag: String) {}
+    fun getAddressHistoryJson(): String = "[]"
+    fun setAddressHistoryJson(json: String) {}
 }
 
 class SharedPrefsAccountStorage(context: Context) : AccountStorage {
@@ -125,6 +131,24 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         prefs.edit().remove(KEY_DELETED_IDS).apply()
     }
 
+    override fun isNotificationsEnabled(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+
+    override fun setNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled).apply()
+    }
+
+    override fun getActiveTag(): String = prefs.getString(KEY_ACTIVE_TAG, "") ?: ""
+
+    override fun setActiveTag(tag: String) {
+        prefs.edit().putString(KEY_ACTIVE_TAG, tag.trim()).apply()
+    }
+
+    override fun getAddressHistoryJson(): String = prefs.getString(KEY_ADDRESS_HISTORY, "[]") ?: "[]"
+
+    override fun setAddressHistoryJson(json: String) {
+        prefs.edit().putString(KEY_ADDRESS_HISTORY, json).apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "tempmail_prefs"
         const val KEY_ID = "account_id"
@@ -139,5 +163,8 @@ class SharedPrefsAccountStorage(context: Context) : AccountStorage {
         const val KEY_PREMIUM_PREVIEW = "premium_preview"
         const val KEY_HAPTICS_ENABLED = "haptics_enabled"
         const val KEY_DELETED_IDS = "deleted_message_ids"
+        const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+        const val KEY_ACTIVE_TAG = "active_address_tag"
+        const val KEY_ADDRESS_HISTORY = "address_history_json"
     }
 }

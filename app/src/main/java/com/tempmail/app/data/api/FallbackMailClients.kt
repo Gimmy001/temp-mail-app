@@ -3,6 +3,7 @@ package com.tempmail.app.data.api
 import com.tempmail.app.model.EmailParticipant
 import com.tempmail.app.model.MailDomain
 import com.tempmail.app.model.MailProvider
+import com.tempmail.app.model.MessageAttachment
 import com.tempmail.app.model.MessageDetail
 import com.tempmail.app.model.MessageSummary
 import com.tempmail.app.model.TempAccount
@@ -215,6 +216,66 @@ class MaildropClient(
         return stripped
             .replace(Regex("""<pre\b[^>]*>\s*</pre>""", RegexOption.IGNORE_CASE), "")
             .trim()
+    }
+
+    private fun extractMimeAttachments(raw: String, messageId: String): List<MessageAttachment> {
+        if (raw.isBlank()) return emptyList()
+        val results = mutableListOf<MessageAttachment>()
+        val normalized = raw.replace("\r\n", "\n")
+        val sep = normalized.indexOf("\n\n")
+        if (sep < 0) return emptyList()
+        val headers = normalized.substring(0, sep)
+        val body = normalized.substring(sep + 2)
+        val boundaryMatch = Regex(
+            """boundary\s*=\s*"?([^"\s;]+)"?""",
+            RegexOption.IGNORE_CASE,
+        ).find(headers) ?: return emptyList()
+        val boundary = "--" + boundaryMatch.groupValues[1]
+        val parts = body.split(boundary)
+        parts.forEachIndexed { idx, part ->
+            val trimmed = part.trim()
+            if (trimmed.isEmpty() || trimmed == "--") return@forEachIndexed
+            val partSep = trimmed.indexOf("\n\n")
+            if (partSep < 0) return@forEachIndexed
+            val partHeaders = trimmed.substring(0, partSep)
+            val partBody = trimmed.substring(partSep + 2).trim()
+            val dispMatch = Regex(
+                """(?:filename|name)\s*=\s*"?([^"\r\n;]+)"?""",
+                RegexOption.IGNORE_CASE,
+            ).find(partHeaders)
+            val isAttachment = partHeaders.contains("Content-Disposition: attachment", ignoreCase = true) ||
+                dispMatch != null
+            if (!isAttachment) return@forEachIndexed
+            if (partHeaders.contains("multipart/", ignoreCase = true)) {
+                results += extractMimeAttachments(trimmed, "$messageId-$idx")
+                return@forEachIndexed
+            }
+            val filename = dispMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                .ifBlank { "attachment_$idx" }
+            val contentType = Regex(
+                """Content-Type:\s*([^\s;\r\n]+)""",
+                RegexOption.IGNORE_CASE,
+            ).find(partHeaders)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                .ifBlank { "application/octet-stream" }
+            val encoding = Regex(
+                """Content-Transfer-Encoding:\s*([^\s;\r\n]+)""",
+                RegexOption.IGNORE_CASE,
+            ).find(partHeaders)?.groupValues?.getOrNull(1)?.trim()?.lowercase().orEmpty()
+            if (encoding == "base64") {
+                val cleanB64 = partBody.replace(Regex("""\s+"""), "")
+                if (cleanB64.isNotEmpty() && cleanB64.length <= 2_500_000) {
+                    val approxBytes = (cleanB64.length * 3L) / 4L
+                    results += MessageAttachment(
+                        id = "${messageId}_att_$idx",
+                        filename = filename,
+                        contentType = contentType,
+                        sizeBytes = approxBytes,
+                        downloadUrl = "inline-b64:$cleanB64",
+                    )
+                }
+            }
+        }
+        return results
     }
 
     private fun extractPlainBodyFromRawEmail(raw: String, depth: Int = 0): String {
@@ -461,6 +522,7 @@ class TempMailIoClient(
                     val bodyHtml = obj.stringField("body_html").trim()
                     val resolvedText = bodyText.ifBlank { EmailContentHelper.htmlToPlainText(bodyHtml) }.trim()
                     val createdAt = obj.stringField("created_at")
+                    val parsedAttachments = parseTempMailIoAttachments(obj["attachments"] as? JsonArray)
                     val detail = MessageDetail(
                         id = id,
                         from = from,
@@ -470,8 +532,8 @@ class TempMailIoClient(
                         textBody = resolvedText.ifBlank { bodyHtml },
                         htmlBody = bodyHtml,
                         seen = false,
-                        hasAttachments = (obj["attachments"] as? JsonArray)?.isNotEmpty() == true,
-                        attachments = emptyList(),
+                        hasAttachments = parsedAttachments.isNotEmpty(),
+                        attachments = parsedAttachments,
                         sizeBytes = (bodyText.length + bodyHtml.length).toLong(),
                         createdAt = createdAt,
                     )
@@ -511,6 +573,7 @@ class TempMailIoClient(
                         val bodyText = obj.stringField("body_text").trim()
                         val bodyHtml = obj.stringField("body_html").trim()
                         val resolvedText = bodyText.ifBlank { EmailContentHelper.htmlToPlainText(bodyHtml) }.trim()
+                        val parsedAttachments = parseTempMailIoAttachments(obj["attachments"] as? JsonArray)
                         return@withContext MessageDetail(
                             id = obj.stringField("id").ifBlank { messageId },
                             from = parseFromHeader(obj.stringField("from")),
@@ -520,8 +583,8 @@ class TempMailIoClient(
                             textBody = resolvedText.ifBlank { bodyHtml },
                             htmlBody = bodyHtml,
                             seen = true,
-                            hasAttachments = (obj["attachments"] as? JsonArray)?.isNotEmpty() == true,
-                            attachments = emptyList(),
+                            hasAttachments = parsedAttachments.isNotEmpty(),
+                            attachments = parsedAttachments,
                             sizeBytes = (bodyText.length + bodyHtml.length).toLong(),
                             createdAt = obj.stringField("created_at"),
                         )
@@ -548,6 +611,25 @@ class TempMailIoClient(
                 okHttpClient.newCall(request).execute().close()
             }
         }
+
+    private fun parseTempMailIoAttachments(array: JsonArray?): List<MessageAttachment> {
+        if (array == null) return emptyList()
+        return array.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val attId = obj.stringField("id").ifBlank { return@mapNotNull null }
+            val filename = obj.stringField("name").ifBlank { obj.stringField("filename") }
+                .ifBlank { "attachment_$attId" }
+            val rawUrl = obj.stringField("url").ifBlank { obj.stringField("download_url") }
+            val downloadUrl = rawUrl.ifBlank { "${BASE_URL}attachment/$attId" }
+            MessageAttachment(
+                id = attId,
+                filename = filename,
+                contentType = obj.stringField("content_type").ifBlank { "application/octet-stream" },
+                sizeBytes = obj.longField("size"),
+                downloadUrl = downloadUrl,
+            )
+        }
+    }
 
     companion object {
         const val BASE_URL = "https://api.internal.temp-mail.io/api/v3/"
@@ -718,6 +800,24 @@ class TempMailPlusClient(
             val rawText = obj.stringField("text").trim()
             val rawHtml = obj.stringField("html").trim()
             val resolvedText = rawText.ifBlank { EmailContentHelper.htmlToPlainText(rawHtml) }.trim()
+            val parsedAttachments = (obj["attachments"] as? JsonArray)?.mapNotNull { el ->
+                val att = el as? JsonObject ?: return@mapNotNull null
+                val attId = att.stringField("attachment_id").ifBlank { att.stringField("id") }
+                    .ifBlank { return@mapNotNull null }
+                val filename = att.stringField("name").ifBlank { att.stringField("filename") }
+                    .ifBlank { "attachment_$attId" }
+                val downloadUrl = "$BASE_URL/$messageId/attachment/$attId".toHttpUrl().newBuilder()
+                    .addQueryParameter("email", account.address)
+                    .build()
+                    .toString()
+                MessageAttachment(
+                    id = attId,
+                    filename = filename,
+                    contentType = att.stringField("content_type").ifBlank { "application/octet-stream" },
+                    sizeBytes = att.longField("size"),
+                    downloadUrl = downloadUrl,
+                )
+            } ?: emptyList()
             MessageDetail(
                 id = obj.stringField("mail_id").ifBlank { messageId },
                 from = from,
@@ -727,8 +827,8 @@ class TempMailPlusClient(
                 textBody = resolvedText.ifBlank { rawHtml },
                 htmlBody = rawHtml,
                 seen = true,
-                hasAttachments = (obj["attachments"] as? JsonArray)?.isNotEmpty() == true,
-                attachments = emptyList(),
+                hasAttachments = parsedAttachments.isNotEmpty(),
+                attachments = parsedAttachments,
                 sizeBytes = (rawText.length + rawHtml.length).toLong(),
                 createdAt = obj.stringField("date").ifBlank { obj.stringField("time") },
             )

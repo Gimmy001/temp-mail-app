@@ -38,6 +38,45 @@ object OtpExtractor {
         return value in 1990..2035
     }
 
+    private val URL_REGEX = Regex(
+        pattern = """https?://[^\s<>"')\]]+""",
+        option = RegexOption.IGNORE_CASE,
+    )
+
+    private val VERIFY_URL_KEYWORDS = listOf(
+        "verify",
+        "confirm",
+        "activate",
+        "validation",
+        "validate",
+        "magic",
+        "auth",
+        "token=",
+        "code=",
+        "login",
+        "signin",
+        "signup",
+        "email-verification",
+        "reset",
+    )
+
+    fun extractUrls(source: String?): List<String> {
+        if (source.isNullOrBlank()) return emptyList()
+        return URL_REGEX.findAll(source)
+            .map { it.value.trimEnd('.', ',', ';', ':', '!', '?') }
+            .distinct()
+            .toList()
+    }
+
+    fun extractVerificationLink(vararg sources: String?): String? {
+        val urls = sources.flatMap { extractUrls(it) }.distinct()
+        if (urls.isEmpty()) return null
+        return urls.firstOrNull { url ->
+            val lower = url.lowercase(Locale.US)
+            VERIFY_URL_KEYWORDS.any { kw -> lower.contains(kw) }
+        } ?: urls.firstOrNull()
+    }
+
     fun formatCountdown(remainingSeconds: Long): String {
         val clamped = remainingSeconds.coerceAtLeast(0L)
         val minutes = clamped / 60L
@@ -45,3 +84,4 @@ object OtpExtractor {
         return String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
 }
+

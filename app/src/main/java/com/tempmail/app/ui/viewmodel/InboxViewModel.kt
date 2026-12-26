@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tempmail.app.data.repository.TempMailRepository
+import com.tempmail.app.model.AddressHistoryEntry
 import com.tempmail.app.model.MailDomain
 import com.tempmail.app.model.MessageSummary
+import com.tempmail.app.model.SavedHistoryMessage
 import com.tempmail.app.model.TempAccount
 import com.tempmail.app.ui.components.GhostMood
 import com.tempmail.app.util.OtpExtractor
@@ -38,9 +40,14 @@ data class InboxUiState(
     val sessionExpiryMillis: Long = 0L,
     val sessionDurationMinutes: Int = 10,
     val remainingSessionSeconds: Long = 600L,
+    val isTimerPaused: Boolean = false,
     val isPremiumPreview: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    val notificationsEnabled: Boolean = true,
+    val activeTag: String = "",
+    val addressHistory: List<AddressHistoryEntry> = emptyList(),
     val newEmailToast: MessageSummary? = null,
+    val pendingNotificationMessage: MessageSummary? = null,
     val errorShakeTrigger: Int = 0,
 ) {
     val unreadCount: Int
@@ -73,6 +80,9 @@ class InboxViewModel(
             remainingSessionSeconds = initialRemaining,
             isPremiumPreview = repository.isPremiumPreview(),
             hapticsEnabled = repository.isHapticsEnabled(),
+            notificationsEnabled = repository.isNotificationsEnabled(),
+            activeTag = repository.getActiveTag(),
+            addressHistory = repository.loadAddressHistory(),
         ),
     )
     val uiState: StateFlow<InboxUiState> = _uiState.asStateFlow()
@@ -94,13 +104,29 @@ class InboxViewModel(
         countdownJob?.cancel()
         countdownJob = viewModelScope.launch {
             while (isActive) {
+                val now = System.currentTimeMillis()
                 val state = _uiState.value
+
+                // Auto-prune history entries whose 30-minute window expired
+                val activeHistory = state.addressHistory.filter { it.expiresAtMillis > now }
+                if (activeHistory.size != state.addressHistory.size) {
+                    repository.saveAddressHistory(activeHistory)
+                    _uiState.update { it.copy(addressHistory = activeHistory) }
+                }
+
                 val expiry = state.sessionExpiryMillis
-                if (expiry > 0L) {
-                    val remaining = ((expiry - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                if (state.isTimerPaused) {
+                    // Push expiry forward while paused so remaining time stays locked
+                    if (state.remainingSessionSeconds > 0L) {
+                        val lockedExpiry = now + state.remainingSessionSeconds * 1000L
+                        repository.setSessionExpiryMillis(lockedExpiry)
+                        _uiState.update { it.copy(sessionExpiryMillis = lockedExpiry) }
+                    }
+                } else if (expiry > 0L) {
+                    val remaining = ((expiry - now) / 1000L).coerceAtLeast(0L)
                     if (remaining == 0L && !state.isCreatingAccount && !state.isInitializing) {
-                        // Auto-reset seamlessly when countdown hits 00:00
-                        generateRandomAddress(noticeMessage = "Timer reset · Fresh Ghost address ready")
+                        // Archive current session before auto-rotating at 00:00
+                        generateRandomAddress(noticeMessage = "Timer reset · Previous email saved in History")
                     } else if (remaining != state.remainingSessionSeconds) {
                         _uiState.update { it.copy(remainingSessionSeconds = remaining) }
                     }
@@ -252,6 +278,9 @@ class InboxViewModel(
                 if (newestUnseen != null) {
                     triggerGhostMood(GhostMood.HAPPY)
                     showNewEmailToast(newestUnseen)
+                    if (_uiState.value.notificationsEnabled) {
+                        _uiState.update { it.copy(pendingNotificationMessage = newestUnseen) }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -298,6 +327,196 @@ class InboxViewModel(
         _uiState.update { it.copy(autoRefreshEnabled = !it.autoRefreshEnabled) }
     }
 
+    fun consumePendingNotification() {
+        _uiState.update { it.copy(pendingNotificationMessage = null) }
+    }
+
+    fun toggleNotifications() {
+        val next = !_uiState.value.notificationsEnabled
+        repository.setNotificationsEnabled(next)
+        _uiState.update {
+            it.copy(
+                notificationsEnabled = next,
+                statusNotice = if (next) "Background mail alerts enabled" else "Background mail alerts paused",
+            )
+        }
+    }
+
+    fun toggleTimerPause() {
+        val nextPaused = !_uiState.value.isTimerPaused
+        _uiState.update {
+            it.copy(
+                isTimerPaused = nextPaused,
+                statusNotice = if (nextPaused) "OTP Lock timer paused" else "OTP Lock timer resumed",
+            )
+        }
+    }
+
+    fun extendSessionBy(extraMinutes: Int = 10) {
+        val expiry = repository.extendSessionBy(extraMinutes)
+        val remaining = ((expiry - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+        triggerGhostMood(GhostMood.HAPPY)
+        _uiState.update {
+            it.copy(
+                sessionExpiryMillis = expiry,
+                remainingSessionSeconds = remaining,
+                isTimerPaused = false,
+                statusNotice = "Extended by +$extraMinutes min",
+            )
+        }
+    }
+
+    fun updateActiveTag(tag: String) {
+        val cleaned = tag.trim().take(24)
+        repository.setActiveTag(cleaned)
+        _uiState.update { it.copy(activeTag = cleaned) }
+    }
+
+    private fun archiveCurrentSessionToHistory() {
+        val state = _uiState.value
+        val currentAccount = state.account ?: return
+        val now = System.currentTimeMillis()
+        val savedMessages = state.messages.map { msg ->
+            SavedHistoryMessage(
+                id = msg.id,
+                fromName = msg.from.displayName,
+                fromAddress = msg.from.address,
+                subject = msg.subject,
+                preview = msg.intro,
+                otpCode = OtpExtractor.extractOtp(msg.subject, msg.intro),
+                createdAt = msg.createdAt,
+            )
+        }
+        val entry = AddressHistoryEntry(
+            address = currentAccount.address,
+            provider = currentAccount.provider,
+            accountId = currentAccount.id,
+            password = currentAccount.password,
+            token = currentAccount.token,
+            createdAt = currentAccount.createdAt,
+            savedAtMillis = now,
+            expiresAtMillis = now + TempMailRepository.HISTORY_TTL_MILLIS,
+            tag = state.activeTag,
+            messages = savedMessages,
+        )
+        val updated = (listOf(entry) + state.addressHistory.filterNot {
+            it.address.equals(entry.address, ignoreCase = true)
+        })
+            .filter { it.expiresAtMillis > now }
+            .take(TempMailRepository.MAX_HISTORY_ENTRIES)
+        repository.saveAddressHistory(updated)
+        _uiState.update { it.copy(addressHistory = updated, activeTag = "") }
+        repository.setActiveTag("")
+    }
+
+    fun updateHistoryTag(address: String, tag: String) {
+        val cleaned = tag.trim().take(24)
+        val updated = _uiState.value.addressHistory.map { entry ->
+            if (entry.address.equals(address, ignoreCase = true)) entry.copy(tag = cleaned) else entry
+        }
+        repository.saveAddressHistory(updated)
+        _uiState.update { it.copy(addressHistory = updated) }
+    }
+
+    fun deleteHistoryEntry(address: String) {
+        val updated = _uiState.value.addressHistory.filterNot {
+            it.address.equals(address, ignoreCase = true)
+        }
+        repository.saveAddressHistory(updated)
+        _uiState.update { it.copy(addressHistory = updated, statusNotice = "Removed from History") }
+    }
+
+    fun clearAllHistory() {
+        repository.saveAddressHistory(emptyList())
+        _uiState.update { it.copy(addressHistory = emptyList(), statusNotice = "History cleared") }
+    }
+
+    fun restoreFromHistory(entry: AddressHistoryEntry) {
+        archiveCurrentSessionToHistory()
+        sessionEpoch += 1
+        knownMessageIds = emptySet()
+        hasCompletedInitialFetch = false
+        val restored = repository.restoreAccountFromHistory(entry)
+        val remainingHistory = _uiState.value.addressHistory.filterNot {
+            it.address.equals(entry.address, ignoreCase = true)
+        }
+        repository.saveAddressHistory(remainingHistory)
+        val duration = repository.getSessionDurationMinutes()
+        val expiry = repository.startOrExtendSession(duration)
+        val remaining = ((expiry - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+        triggerGhostMood(GhostMood.HAPPY)
+        _uiState.update {
+            it.copy(
+                account = restored,
+                activeTag = entry.tag,
+                addressHistory = remainingHistory,
+                messages = emptyList(),
+                isTimerPaused = false,
+                sessionExpiryMillis = expiry,
+                remainingSessionSeconds = remaining,
+                statusNotice = "Restored ${entry.address}",
+            )
+        }
+        refreshInbox(silent = false)
+    }
+
+    fun switchDomainKeepUsername() {
+        val currentAddress = _uiState.value.account?.address ?: run {
+            generateRandomAddress()
+            return
+        }
+        archiveCurrentSessionToHistory()
+        sessionEpoch += 1
+        knownMessageIds = emptySet()
+        hasCompletedInitialFetch = false
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCreatingAccount = true,
+                    messages = emptyList(),
+                    newEmailToast = null,
+                    errorMessage = null,
+                    isTimerPaused = false,
+                    ghostMood = GhostMood.SCANNING,
+                )
+            }
+            try {
+                val account = repository.switchDomainKeepUsername(currentAddress)
+                val duration = repository.getSessionDurationMinutes()
+                val expiry = repository.startOrExtendSession(duration)
+                val remaining = ((expiry - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                knownMessageIds = emptySet()
+                hasCompletedInitialFetch = true
+                triggerGhostMood(GhostMood.HAPPY)
+                _uiState.update {
+                    it.copy(
+                        account = account,
+                        messages = emptyList(),
+                        newEmailToast = null,
+                        isInitializing = false,
+                        isCreatingAccount = false,
+                        lastUpdatedMillis = System.currentTimeMillis(),
+                        sessionExpiryMillis = expiry,
+                        sessionDurationMinutes = duration,
+                        remainingSessionSeconds = remaining,
+                        statusNotice = "Switched domain · Saved previous in History",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                triggerGhostMood(GhostMood.SAD)
+                _uiState.update {
+                    it.copy(
+                        isCreatingAccount = false,
+                        errorShakeTrigger = it.errorShakeTrigger + 1,
+                        errorMessage = e.message ?: "Could not switch domain right now.",
+                    )
+                }
+            }
+        }
+    }
+
     fun extendSession(minutes: Int) {
         val expiry = repository.startOrExtendSession(minutes)
         val remaining = ((expiry - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
@@ -307,6 +526,7 @@ class InboxViewModel(
                 sessionExpiryMillis = expiry,
                 sessionDurationMinutes = if (minutes >= 30) 30 else 10,
                 remainingSessionSeconds = remaining,
+                isTimerPaused = false,
                 statusNotice = "Session locked for ${if (minutes >= 30) 30 else 10} minutes",
             )
         }
@@ -324,6 +544,7 @@ class InboxViewModel(
                 sessionDurationMinutes = duration,
                 sessionExpiryMillis = expiry,
                 remainingSessionSeconds = remaining,
+                isTimerPaused = false,
                 statusNotice = if (enabled) "Pro preview enabled · 30m OTP Lock active" else "Switched to Free · 10m OTP Lock",
             )
         }
@@ -342,11 +563,13 @@ class InboxViewModel(
 
     fun burnAndResetSession() {
         repository.clearSession()
+        _uiState.update { it.copy(account = null, activeTag = "", isTimerPaused = false) }
         generateRandomAddress(noticeMessage = "Session burned · Fresh Ghost address ready")
     }
 
-    fun generateRandomAddress(noticeMessage: String = "New Ghost Mail address ready") {
+    fun generateRandomAddress(noticeMessage: String = "New address ready · Previous saved in History") {
         val currentDomain = _uiState.value.account?.address?.substringAfter("@", "")
+        archiveCurrentSessionToHistory()
         sessionEpoch += 1
         knownMessageIds = emptySet()
         hasCompletedInitialFetch = false
@@ -358,6 +581,7 @@ class InboxViewModel(
                     newEmailToast = null,
                     errorMessage = null,
                     dialogErrorMessage = null,
+                    isTimerPaused = false,
                     ghostMood = GhostMood.SCANNING,
                 )
             }
@@ -410,6 +634,7 @@ class InboxViewModel(
         selectedDomain: String?,
         closeDialogOnSuccess: Boolean,
     ) {
+        archiveCurrentSessionToHistory()
         sessionEpoch += 1
         knownMessageIds = emptySet()
         hasCompletedInitialFetch = false

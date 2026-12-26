@@ -106,10 +106,129 @@ class TempMailRepository(
         storage.setHapticsEnabled(enabled)
     }
 
+    fun isNotificationsEnabled(): Boolean = storage.isNotificationsEnabled()
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        storage.setNotificationsEnabled(enabled)
+    }
+
+    fun getActiveTag(): String = storage.getActiveTag()
+
+    fun setActiveTag(tag: String) {
+        storage.setActiveTag(tag)
+    }
+
+    fun loadAddressHistory(): List<AddressHistoryEntry> {
+        val now = System.currentTimeMillis()
+        val raw = storage.getAddressHistoryJson()
+        val parsed = try {
+            val arr = historyJson.parseToJsonElement(raw) as? JsonArray ?: return emptyList()
+            arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val address = obj["address"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (address.isBlank()) return@mapNotNull null
+                val expiresAt = obj["expiresAtMillis"]?.jsonPrimitive?.longOrNull ?: 0L
+                if (expiresAt in 1..now) return@mapNotNull null
+                val msgs = (obj["messages"] as? JsonArray)?.mapNotNull { mEl ->
+                    val m = mEl as? JsonObject ?: return@mapNotNull null
+                    SavedHistoryMessage(
+                        id = m["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        fromName = m["fromName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        fromAddress = m["fromAddress"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        subject = m["subject"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        preview = m["preview"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        otpCode = m["otpCode"]?.jsonPrimitive?.contentOrNull,
+                        createdAt = m["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    )
+                } ?: emptyList()
+                AddressHistoryEntry(
+                    address = address,
+                    provider = MailProvider.fromId(obj["provider"]?.jsonPrimitive?.contentOrNull),
+                    accountId = obj["accountId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    password = obj["password"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    token = obj["token"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    createdAt = obj["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    savedAtMillis = obj["savedAtMillis"]?.jsonPrimitive?.longOrNull ?: now,
+                    expiresAtMillis = if (expiresAt > 0L) expiresAt else now + HISTORY_TTL_MILLIS,
+                    tag = obj["tag"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    messages = msgs,
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (parsed.size < 100 && raw != serializeHistory(parsed)) {
+            storage.setAddressHistoryJson(serializeHistory(parsed))
+        }
+        return parsed.sortedByDescending { it.savedAtMillis }
+    }
+
+    fun saveAddressHistory(entries: List<AddressHistoryEntry>) {
+        val now = System.currentTimeMillis()
+        val pruned = entries
+            .filter { it.expiresAtMillis > now }
+            .sortedByDescending { it.savedAtMillis }
+            .take(MAX_HISTORY_ENTRIES)
+        storage.setAddressHistoryJson(serializeHistory(pruned))
+    }
+
+    private fun serializeHistory(entries: List<AddressHistoryEntry>): String {
+        val arr = buildJsonArray {
+            entries.forEach { entry ->
+                add(
+                    buildJsonObject {
+                        put("address", entry.address)
+                        put("provider", entry.provider.id)
+                        put("accountId", entry.accountId)
+                        put("password", entry.password)
+                        put("token", entry.token)
+                        put("createdAt", entry.createdAt)
+                        put("savedAtMillis", entry.savedAtMillis)
+                        put("expiresAtMillis", entry.expiresAtMillis)
+                        put("tag", entry.tag)
+                        put(
+                            "messages",
+                            buildJsonArray {
+                                entry.messages.forEach { m ->
+                                    add(
+                                        buildJsonObject {
+                                            put("id", m.id)
+                                            put("fromName", m.fromName)
+                                            put("fromAddress", m.fromAddress)
+                                            put("subject", m.subject)
+                                            put("preview", m.preview)
+                                            if (m.otpCode != null) put("otpCode", m.otpCode)
+                                            put("createdAt", m.createdAt)
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    },
+                )
+            }
+        }
+        return arr.toString()
+    }
+
+    fun restoreAccountFromHistory(entry: AddressHistoryEntry): TempAccount {
+        val account = TempAccount(
+            id = entry.accountId,
+            address = entry.address,
+            password = entry.password,
+            token = entry.token,
+            createdAt = entry.createdAt,
+            provider = entry.provider,
+        )
+        storage.setActiveTag(entry.tag)
+        return commitActiveSession(account, resetDeletedIds = false)
+    }
+
     fun clearSession() {
         activeAccount = null
         storage.clearAccount()
         storage.clearDeletedMessageIds()
+        storage.setActiveTag("")
     }
 
     fun startOrExtendSession(durationMinutes: Int = getSessionDurationMinutes()): Long {
@@ -118,6 +237,18 @@ class TempMailRepository(
         val expiry = System.currentTimeMillis() + safeMinutes * 60_000L
         storage.setSessionExpiryMillis(expiry)
         return expiry
+    }
+
+    fun extendSessionBy(extraMinutes: Int = 10): Long {
+        val now = System.currentTimeMillis()
+        val base = storage.getSessionExpiryMillis().coerceAtLeast(now)
+        val expiry = (base + extraMinutes * 60_000L).coerceAtMost(now + 60 * 60_000L)
+        storage.setSessionExpiryMillis(expiry)
+        return expiry
+    }
+
+    fun setSessionExpiryMillis(expiryMillis: Long) {
+        storage.setSessionExpiryMillis(expiryMillis)
     }
 
     fun ensureActiveSessionExpiry(): Long {
@@ -143,6 +274,26 @@ class TempMailRepository(
             tempMailIoClient.supportedDomains() +
             tempMailPlusClient.supportedDomains() +
             mailTmDomains
+    }
+
+    suspend fun switchDomainKeepUsername(currentAddress: String): TempAccount {
+        val localPart = currentAddress.substringBefore("@", "")
+            .takeIf { it.length >= 3 }
+            ?: RandomCredentialsGenerator.generateLocalPart()
+        val currentDomain = currentAddress.substringAfter("@", "").trim().lowercase()
+        val domainPool = (
+            maildropClient.supportedDomains() +
+                tempMailIoClient.supportedDomains() +
+                tempMailPlusClient.supportedDomains()
+            )
+            .map { it.domain }
+            .distinct()
+        val candidates = domainPool.filter { it.lowercase() != currentDomain }.ifEmpty { domainPool }
+        val pickedDomain = candidates.randomOrNull()
+        return createNewAccount(
+            customLocalPart = localPart,
+            selectedDomain = pickedDomain,
+        )
     }
 
     suspend fun shuffleRandomAccount(currentDomain: String? = null): TempAccount {
@@ -548,7 +699,10 @@ class TempMailRepository(
         )
     }
 
-    private companion object {
+    companion object {
+        const val HISTORY_TTL_MILLIS = 30 * 60_000L
+        const val MAX_HISTORY_ENTRIES = 20
+        private val historyJson = Json { ignoreUnknownKeys = true }
         val MERGE_PATCH_MEDIA_TYPE = "application/merge-patch+json".toMediaType()
         val TEMP_MAIL_IO_DOMAIN_SET: Set<String> = TempMailIoClient.KNOWN_DOMAINS
             .map { it.lowercase() }
